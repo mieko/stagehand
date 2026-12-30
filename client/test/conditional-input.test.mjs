@@ -22,12 +22,12 @@ func evaluate(_bindings: Dictionary) -> Dictionary:
 `;
 
 before(async () => {
-  fixture = await launchFixture({builtins: ['Input', 'Script', 'SceneTree', 'Object']});
-  game = await connect(fixture.url, {token: fixture.token});
+  fixture = await launchFixture({enabled: ['input', 'script', 'conditions', 'scene', 'object.read', 'object.call', 'object.write', 'object.signals']});
+  game = await connect(fixture.connectionUrl);
 
-  input = await game.root('Input');
-  script = await game.root('Script');
-  const tree = await game.root('SceneTree');
+  input = game.input;
+  script = game.script;
+  const tree = game.scene;
   ({scene} = await tree.invoke('current'));
   nativeTree = await scene.call('get_tree');
   capsule = (await tree.invoke('query', {root: scene, name: 'Capsule'})).nodes[0].node;
@@ -135,12 +135,12 @@ for (const [encoding, expression] of [
   ['UTF-8 expansion', 'String.chr(0x4E00).repeat(3 * 1024 * 1024)'],
 ]) {
   test(`oversized ${encoding} observations fail without disconnecting subscribers`, async () => {
-    const isolated = await launchFixture({builtins: ['Script', 'Input']});
-    const driver = await connect(isolated.url, {token: isolated.token});
-    const observer = await connect(isolated.url, {token: isolated.token});
+    const isolated = await launchFixture({enabled: ['script', 'input', 'conditions']});
+    const driver = await connect(isolated.connectionUrl);
+    const observer = await connect(isolated.connectionUrl);
 
-    const control = await driver.root('Input');
-    const watched = await observer.root('Input');
+    const control = driver.input;
+    const watched = observer.input;
     let observed;
     const stop = await watched.subscribe('completed', ({value}) => { observed = value; });
 
@@ -161,7 +161,7 @@ func evaluate(_bindings: Dictionary) -> Dictionary:
       assert.match(result.error.message, /message.*limit/i);
       assert.equal(Object.hasOwn(result.condition, 'value'), false);
       assert.deepEqual(await action.getStatus(), result);
-      assert.deepEqual(await watched.invoke('status', {action: action.action}), result);
+      assert.deepEqual(await watched.invoke('status', {action: action.id}), result);
       assert.deepEqual(observed, result);
     } finally {
       await stop().catch(() => {});
@@ -461,15 +461,15 @@ test('a non-immediate reversal releases W and starts S at the trigger boundary',
 });
 
 test('disconnect cancels conditional work and releases the departing writer holds', async () => {
-  const driver = await connect(fixture.url, {token: fixture.token});
-  const control = await driver.root('Input');
+  const driver = await connect(fixture.connectionUrl);
+  const control = driver.input;
   const action = await control.startHoldUntil({
     ...gdPredicate('false'), hold: [forward], max_simulation_seconds: 3,
   });
   let resolve;
   const completed = new Promise((done) => { resolve = done; });
   const stop = await input.subscribe('completed', (event) => {
-    if (event.value.action === action.action) resolve(event.value);
+    if (event.value.action === action.id) resolve(event.value);
   });
 
   try {
@@ -488,11 +488,11 @@ test('disconnect cancels conditional work and releases the departing writer hold
 });
 
 test('a callback that stops its bridge cannot drive its retired action response', async () => {
-  const isolated = await launchFixture({builtins: ['Script', 'Input']});
-  const driver = await connect(isolated.url, {token: isolated.token});
+  const isolated = await launchFixture({enabled: ['script', 'input', 'conditions']});
+  const driver = await connect(isolated.connectionUrl);
 
   try {
-    const evaluator = await driver.root('Script');
+    const evaluator = driver.script;
     const target = await evaluator.invoke('evaluate', {
       source: `extends RefCounted
 
@@ -500,7 +500,7 @@ func evaluate(_bindings: Dictionary) -> Variant:
     return Engine.get_main_loop().current_scene
 `,
     });
-    const control = await driver.root('Input');
+    const control = driver.input;
     const source = `extends RefCounted
 
 var visits := 0
@@ -539,12 +539,12 @@ func evaluate(bindings: Dictionary) -> Dictionary:
 });
 
 test('constructor-side shutdown cannot admit work for the departed peer', async () => {
-  const isolated = await launchFixture({builtins: ['Script', 'Input']});
-  const driver = await connect(isolated.url, {token: isolated.token});
-  const observer = await connect(isolated.url, {token: isolated.token});
+  const isolated = await launchFixture({enabled: ['script', 'input', 'conditions']});
+  const driver = await connect(isolated.connectionUrl);
+  const observer = await connect(isolated.connectionUrl);
 
   try {
-    const control = await driver.root('Input');
+    const control = driver.input;
 
     await assert.rejects(control.startHoldUntil({
       source: shutdownEvaluator, hold: [forward], max_simulation_seconds: 1,
@@ -564,31 +564,31 @@ test('constructor-side shutdown cannot admit work for the departed peer', async 
 });
 
 test('shutdown inside a raw RPC batch retires the remaining batch items', async () => {
-  const isolated = await launchFixture({builtins: ['Script', 'Input']});
+  const isolated = await launchFixture({enabled: ['script', 'input', 'conditions']});
   const socket = new WebSocket(isolated.rpcUrl);
   await once(socket, 'open');
 
   try {
     const hello = once(socket, 'message');
     socket.send(JSON.stringify({
-      jsonrpc: '2.0', id: 'hello', method: 'session.hello', params: {token: isolated.token},
+      jsonrpc: '2.0', id: 'hello', method: 'session.hello', params: {protocol: 2, token: isolated.token},
     }));
     const session = JSON.parse((await hello)[0].data).result;
-    const endpoint = session.objects.find((object) => object.label === 'Input');
+    const endpoint = session.services.find((object) => object.label === 'input');
     const closed = once(socket, 'close');
 
     socket.send(JSON.stringify([
       {
-        jsonrpc: '2.0', id: 'stop', method: 'object.call',
+        jsonrpc: '2.0', id: 'stop', method: 'service.invoke',
         params: {
-          object: endpoint.id,
-          method: 'hold_until',
+          id: endpoint.id,
+          operation: 'hold_until',
           params: {
             source: shutdownEvaluator, hold: [forward], max_simulation_seconds: 1,
           },
         },
       },
-      {jsonrpc: '2.0', id: 'list', method: 'objects.list'},
+      {jsonrpc: '2.0', id: 'list', method: 'services.list'},
     ]));
     await closed;
 

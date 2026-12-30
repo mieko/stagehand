@@ -27,7 +27,7 @@ func run(fixture: Fixture) -> void:
 	fixture.add_child(bridge)
 	_recorder = Recorder.new()
 	bridge.add_child(_recorder)
-	_recorder.install(bridge)
+	_recorder.install(bridge, null, preload("res://addons/stagehand/method_reader.gd"))
 
 	_test_admission()
 	_test_symbols()

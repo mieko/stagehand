@@ -17,13 +17,18 @@ class Probe extends Node:
 	)
 
 	var count := 0
-	var handle := ""
+	var service: Bridge.Service
 	var bridge: Bridge
 
 
+	func remap_forward(_params: Dictionary, _caller: Object) -> void:
+		get_parent().bind_forward(KEY_UP)
+
+
+	# This one-argument method is also the native object.call arity probe.
 	func increment(params: Dictionary) -> int:
 		count += int(params.get("amount", 1))
-		bridge.publish(handle, "changed", count)
+		service.publish("changed", count)
 
 		return count
 
@@ -35,51 +40,57 @@ class Probe extends Node:
 		return { "count": count, "name": name, "self": self }
 
 
-	func remove(_params: Dictionary) -> bool:
+	func remove(_params: Dictionary, _caller: Object) -> bool:
 		queue_free()
 
 		return true
 
 
-	func spawn(params: Dictionary) -> String:
+	func spawn(params: Dictionary, _caller: Object) -> String:
 		var other := Probe.new()
 		other.name = "C"
 		other.bridge = bridge
 		get_parent().add_child(other)
-		other.handle = bridge.register_object(
-			other,
+		other.service = bridge.expose(
 			"C",
-			"probe",
-			{ "increment": other.increment, "remove": other.remove },
-			other.observe,
-			["changed"],
-			{ },
-			true,
-			params.get("version", ""),
+			other,
+			{
+				"contract": "probe",
+				"operations": {
+					"increment": Bridge.handler(other.increment.unbind(1)),
+					"remove": Bridge.handler(other.remove),
+				},
+				"observe": other.observe,
+				"events": ["changed"],
+				"version": params.get("version", "1"),
+			},
 		)
 
-		return other.handle
+		return other.service.id
 
 
-	func emit_native(params: Dictionary) -> int:
-		native_changed.emit(int(params.get("value", 0)))
+	func emit_native(params: Dictionary, _caller: Object) -> int:
+		var value := int(params.get("value", 0))
+		native_changed.emit(value)
+		if name == &"A":
+			service.publish("native_changed", [value])
 
 		return 1
 
 
-	func echo(params: Dictionary) -> Variant:
+	func echo(params: Dictionary, _caller: Object) -> Variant:
 		return params.get("value")
 
 
-	func configure_builtins(params: Dictionary) -> Variant:
+	func configure_features(params: Dictionary, _caller: Object) -> Variant:
 		if params.has("names"):
-			return bridge.enable_builtins(PackedStringArray(params.names))
+			return bridge.enable(PackedStringArray(params.names))
 
-		return bridge.enable_builtins()
+		return bridge.enable(bridge.configuration().available)
 
 
-	func builtin_configuration(params: Dictionary) -> Dictionary:
-		var configuration: Dictionary = bridge.builtin_configuration()
+	func configuration(params: Dictionary, _caller: Object) -> Dictionary:
+		var configuration: Dictionary = bridge.configuration()
 		if params.get("mutate_copy", false):
 			configuration.available.clear()
 			configuration.selected.append("Changed copy")
@@ -87,18 +98,18 @@ class Probe extends Node:
 		return configuration
 
 
-	func unsupported(_params: Dictionary) -> Callable:
+	func unsupported(_params: Dictionary, _caller: Object) -> Callable:
 		return observe
 
 
-	func large_output(_params: Dictionary) -> Array:
+	func large_output(_params: Dictionary, _caller: Object) -> Array:
 		var items: Array = []
 		items.resize(1025)
 
 		return items
 
 
-	func image_info(params: Dictionary) -> Dictionary:
+	func image_info(params: Dictionary, _caller: Object) -> Dictionary:
 		var image := Image.new()
 		var result := image.load_png_from_buffer(Marshalls.base64_to_raw(params.base64))
 
@@ -110,7 +121,7 @@ class Probe extends Node:
 		}
 
 
-	func noisy_viewport(_params: Dictionary) -> SubViewport:
+	func noisy_viewport(_params: Dictionary, _caller: Object) -> SubViewport:
 		var viewport := SubViewport.new()
 		viewport.size = Vector2i(2048, 2048)
 		viewport.disable_3d = true
@@ -127,7 +138,7 @@ class Probe extends Node:
 		return viewport
 
 
-	func retire(_params: Dictionary) -> bool:
+	func retire(_params: Dictionary, _caller: Object) -> bool:
 		get_parent().retire_bridge()
 
 		return true
@@ -138,6 +149,7 @@ var runtime_features := {
 	"csharp": ClassDB.class_exists("CSharpScript"),
 }
 
+var visible_in_tree := "hidden"
 var input_ticks := 0
 var last_strength := 0.0
 var forward_held := false
@@ -223,14 +235,31 @@ func _physics_process(_delta: float) -> void:
 		get_tree().paused = true
 
 
+func bind_forward(code: Key) -> void:
+	InputMap.action_erase_events("move_forward")
+	var key := InputEventKey.new()
+	key.physical_keycode = code
+	InputMap.action_add_event("move_forward", key)
+
+
+func _counted() -> Dictionary:
+	return { "matched": $A.count > 0, "value": $A.count }
+
+
+func _walked() -> bool:
+	return input_ticks >= 2
+
+
 func _ready() -> void:
+	# Headless displays default to 64×64, clipping most of the fixture UI.
+	if DisplayServer.get_name() == "headless":
+		get_window().size = Vector2i(320, 240)
+
 	capsule.name = "Capsule"
 	add_child(capsule)
 
 	InputMap.add_action("move_forward")
-	var key := InputEventKey.new()
-	key.physical_keycode = KEY_W
-	InputMap.action_add_event("move_forward", key)
+	bind_forward(KEY_W)
 
 	InputMap.add_action("jump")
 
@@ -239,6 +268,10 @@ func _ready() -> void:
 	back.physical_keycode = KEY_S
 	InputMap.action_add_event("move_back", back)
 
+	$Cover.pressed.connect(
+		func() -> void:
+			clicks += 1,
+	)
 	$ClickTarget.pressed.connect(
 		func() -> void:
 			clicks += 1,
@@ -275,42 +308,45 @@ func _ready() -> void:
 		probe.name = label
 		probe.bridge = bridge
 		add_child(probe)
-		probe.handle = bridge.register_object(
-			probe,
+		probe.service = bridge.expose(
 			label,
-			"probe",
+			probe,
 			{
-				"increment": probe.increment,
-				"remove": probe.remove,
-				"spawn": probe.spawn,
-				"emit_native": probe.emit_native,
-				"echo": probe.echo,
-				"configure_builtins": probe.configure_builtins,
-				"builtin_configuration": probe.builtin_configuration,
-				"unsupported": probe.unsupported,
-				"large_output": probe.large_output,
-				"image_info": probe.image_info,
-				"noisy_viewport": probe.noisy_viewport,
-				"retire": probe.retire,
-			},
-			probe.observe,
-			["changed", "native_changed"] if label == "A" else ["changed"],
-			{
-				"increment": {
-					"params": { "amount": "number; default 1" },
-					"returns": "integer count",
+				"contract": "probe",
+				"operations": {
+					"increment": Bridge.handler(probe.increment.unbind(1)),
+					"remap_forward": Bridge.handler(probe.remap_forward),
+					"remove": Bridge.handler(probe.remove),
+					"spawn": Bridge.handler(probe.spawn),
+					"emit_native": Bridge.handler(probe.emit_native),
+					"echo": Bridge.handler(probe.echo),
+					"configure_features": Bridge.handler(probe.configure_features),
+					"configuration": Bridge.handler(probe.configuration),
+					"unsupported": Bridge.handler(probe.unsupported),
+					"large_output": Bridge.handler(probe.large_output),
+					"image_info": Bridge.handler(probe.image_info),
+					"noisy_viewport": Bridge.handler(probe.noisy_viewport),
+					"retire": Bridge.handler(probe.retire),
+				},
+				"observe": probe.observe,
+				"events": ["changed", "native_changed"] if label == "A" else ["changed"],
+				"operation_info": {
+					"increment": {
+						"params": { "amount": "number; default 1" },
+						"returns": "integer count",
+					},
 				},
 			},
 		)
 
-	if not OS.has_environment("STAGEHAND_SKIP_BUILTINS"):
+	if not OS.has_environment("STAGEHAND_SKIP_FEATURES"):
 		var setup_error: Error
-		if OS.has_environment("STAGEHAND_BUILTINS"):
-			setup_error = bridge.enable_builtins(
-				OS.get_environment("STAGEHAND_BUILTINS").split(",", false)
-			)
+		if OS.has_environment("STAGEHAND_FEATURES"):
+			var names := OS.get_environment("STAGEHAND_FEATURES").split(",", false)
+			var predicates := { "counted": _counted, "walked": _walked }
+			setup_error = bridge.enable(names, predicates if "conditions" in names else { })
 		else:
-			setup_error = bridge.enable_builtins()
+			setup_error = bridge.enable(bridge.configuration().available)
 
 		if setup_error != OK:
 			push_error("Cannot configure Stagehand: " + error_string(setup_error))

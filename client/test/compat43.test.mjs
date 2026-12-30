@@ -4,13 +4,13 @@ import {connect} from '../../addons/stagehand/client.mjs';
 import {launchFixture} from './fixture.mjs';
 
 test('modern bridges leave legacy implementations unloaded', async t => {
-  const fixture = await launchFixture({builtins: ['Script', 'Input', 'PropertyRecorder']});
-  const game = await connect(fixture.url, {token: fixture.token});
+  const fixture = await launchFixture({enabled: ['script', 'input', 'record.properties']});
+  const game = await connect(fixture.connectionUrl);
   t.after(async () => {
     game.close();
     await fixture.stop();
   });
-  const loaded = await (await game.root('Script')).evaluate({source: `extends RefCounted
+  const loaded = await game.script.evaluate({source: `extends RefCounted
 
 func evaluate(_bindings: Dictionary) -> Dictionary:
     return {
@@ -23,13 +23,13 @@ func evaluate(_bindings: Dictionary) -> Dictionary:
 });
 
 test('4.3 shims preserve native JSON values and arbitrary signal arity', async t => {
-  const fixture = await launchFixture({builtins: ['Script']});
-  const game = await connect(fixture.url, {token: fixture.token});
+  const fixture = await launchFixture({enabled: ['script']});
+  const game = await connect(fixture.connectionUrl);
   t.after(async () => {
     game.close();
     await fixture.stop();
   });
-  const script = await game.root('Script');
+  const script = game.script;
   const differences = await script.evaluate({source: `extends RefCounted
 
 func evaluate(_bindings: Dictionary) -> Array:

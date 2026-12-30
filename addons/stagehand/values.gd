@@ -4,6 +4,7 @@ extends RefCounted
 const Failure = preload("failure.gd")
 
 var bridge: Node
+var _peer: Object
 var _native_codec: RefCounted
 var _from_native: Callable
 var _to_native: Callable
@@ -41,8 +42,9 @@ const PACKED := {
 }
 
 
-func _init(owner: Node) -> void:
+func _init(owner: Node, peer: Object = null) -> void:
 	bridge = owner
+	_peer = peer
 	_native_codec = owner.native_codec
 
 	# COMPAT SHIM: direct JSON conversion calls fail compilation on Godot 4.3.
@@ -103,9 +105,7 @@ func encode(value: Variant, depth: int = 0) -> Variant:
 			if not is_instance_valid(value):
 				return null
 
-			var handle: String = bridge.reference(value)
-
-			return { "$ref": handle, "$type": bridge.reference_type(handle) }
+			return bridge.encode_reference(value, _peer)
 		TYPE_ARRAY, TYPE_DICTIONARY:
 			if value.size() > 1024:
 				return bridge.fail(

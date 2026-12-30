@@ -1,53 +1,8 @@
-extends RefCounted
-## Reflected native access shared by Object operations and bound recorder readers.
-
-const Failure = preload("failure.gd")
-
-var bridge: Node
-
-
-func _init(owner: Node) -> void:
-	bridge = owner
-
-
-func inspect_object(params: Dictionary) -> Variant:
-	var target: Variant = params.get("target")
-	if not target is Object or not is_instance_valid(target):
-		return bridge.fail(Failure.INVALID_PARAMS, "Expected a live target reference")
-
-	return {
-		"class": target.get_class(),
-		"properties": target.get_property_list(),
-		"methods": target.get_method_list(),
-		"signals": target.get_signal_list(),
-	}
-
-
-func _property(params: Dictionary) -> Variant:
-	var target: Variant = params.get("target")
-	if (
-		not target is Object or not is_instance_valid(target)
-		or not params.get("property") is String
-	):
-		return bridge.fail(Failure.INVALID_PARAMS, "Expected a live target and property name")
-
-	for entry: Dictionary in target.get_property_list():
-		if entry.name == params.property:
-			return entry
-
-	return bridge.fail(Failure.INVALID_PARAMS, "Unknown property: " + params.property)
-
-
-func get_property(params: Dictionary) -> Variant:
-	var property: Variant = _property(params)
-	if property is Failure:
-		return property
-
-	return params.target.get(params.property)
+extends "object_reader.gd"
 
 
 func set_property(params: Dictionary) -> Variant:
-	var property: Variant = _property(params)
+	var property: Variant = property_info(params)
 	if property is Failure:
 		return property
 
@@ -67,10 +22,7 @@ func call_method(params: Dictionary) -> Variant:
 	var target: Variant = params.get("target")
 	var method: Variant = params.get("method")
 	var args: Variant = params.get("args", [])
-	if (
-		not target is Object or not is_instance_valid(target)
-		or not method is String or not args is Array
-	):
+	if (not bridge.is_native(target) or not method is String or not args is Array):
 		return bridge.fail(
 			Failure.INVALID_PARAMS,
 			"Expected a live target, method name, and argument array",

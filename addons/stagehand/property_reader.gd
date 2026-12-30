@@ -8,29 +8,29 @@ enum Kind {
 	SCRIPT,
 }
 
-const ObjectAccess = preload("object_access.gd")
-const Buffer = preload("property_recording_buffer.gd")
+const ObjectReader = preload("object_reader.gd")
 const Failure = preload("failure.gd")
-const ScriptEndpoint = preload("script.gd")
 
 const SCHEMA_SIGNALS := [&"property_list_changed", &"script_changed"]
 
 var target: WeakRef
 var metadata: Dictionary = { }
 var _bridge: Node
-var _access: ObjectAccess
+var _access: ObjectReader
 var _kind: Kind
 var _name: StringName
 var _path: NodePath
-var _args: Array = []
+var _methods: GDScript
+var _method: RefCounted
 var _dirty := false
-var _scripts: ScriptEndpoint
-var _evaluation: ScriptEndpoint.Evaluation
+var _scripts: RefCounted
+var _evaluation: RefCounted
 
 
-func _init(bridge: Node, scripts: ScriptEndpoint = null) -> void:
+func _init(bridge: Node, scripts: RefCounted, methods: GDScript) -> void:
 	_bridge = bridge
-	_access = ObjectAccess.new(bridge)
+	_access = ObjectReader.new(bridge)
+	_methods = methods
 	_scripts = scripts
 
 
@@ -43,7 +43,7 @@ func bind(spec: Dictionary) -> Variant:
 		return _bind_script(spec)
 
 	var object: Variant = spec.get("object")
-	if not object is Object or not is_instance_valid(object):
+	if not _bridge.is_native(object):
 		return _bridge.fail(Failure.INVALID_PARAMS, "Each read needs a live object reference")
 
 	target = weakref(object)
@@ -58,11 +58,15 @@ func bind(spec: Dictionary) -> Variant:
 
 		_name = _path.get_subname(0)
 	elif _kind == Kind.METHOD:
-		error = _bind_arguments(spec.get("args", []))
-		if error is Failure:
-			return error
+		if _methods == null:
+			return _bridge.fail(Failure.INVALID_PARAMS, "Method readings are unavailable")
 
-		metadata["args"] = _args
+		_method = _methods.new(_bridge)
+		var args: Variant = _method.prepare(_name, spec.get("args", []))
+		if args is Failure:
+			return args
+
+		metadata["args"] = args
 
 	for signal_name: StringName in SCHEMA_SIGNALS:
 		object.connect(signal_name, invalidate)
@@ -130,36 +134,6 @@ func close() -> void:
 	_evaluation = null
 
 
-func _bind_arguments(args: Variant) -> Variant:
-	if not args is Array:
-		return _bridge.fail(Failure.INVALID_PARAMS, "Getter args must be an array of snapshot data")
-
-	var buffer := Buffer.new(1, 1)
-	buffer.begin(0, 0, 0, 0)
-	if not buffer.write(0, args):
-		return _bridge.fail(Failure.INVALID_PARAMS, buffer.message)
-
-	# The buffer validates transferable data; native duplication preserves container typing.
-	_args = args.duplicate(true)
-	_freeze(_args)
-
-	return null
-
-
-func _freeze(value: Variant) -> void:
-	if value is Array:
-		for item: Variant in value:
-			_freeze(item)
-
-		value.make_read_only()
-	elif value is Dictionary:
-		for key: Variant in value:
-			_freeze(key)
-			_freeze(value[key])
-
-		value.make_read_only()
-
-
 func invalidate() -> void:
 	_dirty = true
 
@@ -185,7 +159,7 @@ func read() -> Variant:
 		Kind.INDEXED:
 			value = object.get_indexed(_path)
 		Kind.METHOD:
-			value = object.callv(_name, _args)
+			value = _method.read(object)
 
 	return _checked_value(object, value)
 
@@ -204,62 +178,9 @@ func _validated_read(object: Object) -> Variant:
 
 			value = object.get_indexed(_path)
 		Kind.METHOD:
-			var error: Variant = _check_container_arguments(object)
-			if error is Failure:
-				return error
-
-			value = _access.call_method({ "target": object, "method": str(_name), "args": _args })
+			value = _method.validated_read(object)
 
 	return _checked_value(object, value)
-
-
-func _check_container_arguments(object: Object) -> Variant:
-	for method: Dictionary in object.get_method_list():
-		if method.name != _name:
-			continue
-
-		var arguments: Array = method.get("args", [])
-		for index: int in mini(arguments.size(), _args.size()):
-			var info: Dictionary = arguments[index]
-			# COMPAT SHIM: 4.3 lacks PROPERTY_HINT_DICTIONARY_TYPE.
-			# Without 4.3 support, use the container hint enums here.
-			if (
-				info.type not in [TYPE_ARRAY, TYPE_DICTIONARY]
-				or info.get("hint_string", "").is_empty()
-			):
-				continue
-
-			if typeof(_args[index]) != info.type:
-				continue
-
-			if _container_hint(_args[index]) != info.hint_string:
-				return _bridge.fail(
-					Failure.INVALID_PARAMS,
-					"Getter argument needs a matching typed container: " + info.hint_string,
-				)
-
-		return null
-
-	return null
-
-
-func _container_hint(value: Variant) -> String:
-	if value is Array:
-		return _element_hint(value.get_typed_builtin())
-
-	if value is Dictionary:
-		# COMPAT SHIM: named calls keep this file parseable on Godot 4.3.
-		# Typed metadata gates this path to newer engines; dropping 4.3 allows direct calls.
-		var key_type: int = Callable.create(value, "get_typed_key_builtin").call()
-		var value_type: int = Callable.create(value, "get_typed_value_builtin").call()
-
-		return _element_hint(key_type) + ";" + _element_hint(value_type)
-
-	return ""
-
-
-func _element_hint(type: int) -> String:
-	return "Variant" if type == TYPE_NIL else type_string(type)
 
 
 func _checked_value(object: Object, value: Variant) -> Variant:

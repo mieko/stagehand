@@ -2,14 +2,12 @@ extends Node
 ## Synthetic main-window events. This is global Input, not a virtual character device.
 
 const Failure = preload("failure.gd")
-const Values = preload("values.gd")
 const InputPlan = preload("input_plan.gd")
 const InputDevice = preload("input_device.gd")
-const ScriptEndpoint = preload("script.gd")
 const WebSocket = preload("websocket.gd")
 
 var bridge: Node
-var handle: String
+var _service: RefCounted
 var _writer: WebSocket
 var _manual: Dictionary = { }
 var _held: Dictionary = { }
@@ -17,15 +15,13 @@ var _operation: Dictionary = { }
 var _last_result: Dictionary = { }
 var _next_action := 0
 var _device: InputDevice
-var _scripts: ScriptEndpoint
+var _predicates: RefCounted
 var _closing := false
-var _values: Values
 
 
-func _init(owner: Node, scripts: ScriptEndpoint = null) -> void:
+func _init(owner: Node, predicates: RefCounted) -> void:
 	bridge = owner
-	_scripts = scripts
-	_values = Values.new(owner)
+	_predicates = predicates
 	process_mode = PROCESS_MODE_ALWAYS
 	process_physics_priority = -10000
 
@@ -35,6 +31,7 @@ func _ready() -> void:
 
 	var operations := {
 		"actions": actions,
+		"click": click,
 		"press": press,
 		"release": release,
 		"move_mouse": move_mouse,
@@ -44,19 +41,13 @@ func _ready() -> void:
 		"cancel": cancel,
 		"status": status,
 	}
-	if _scripts != null:
+	if _predicates != null:
 		operations["hold_until"] = hold_until
 
-	handle = bridge.register_object(
+	_service = bridge.provide_tool(
+		"input",
 		self,
-		"Input",
-		"Input",
-		operations,
-		observe_input,
-		["completed"],
-		{ },
-		true,
-		"1.1.0",
+		{ "operations": operations, "observe": observe_input, "events": ["completed"] },
 	)
 	bridge.connection_closed.connect(_disconnected)
 
@@ -108,6 +99,43 @@ func _claim() -> Variant:
 	_writer = peer
 
 	return null
+
+
+## Target the center in main-window event coordinates. Hover may change the UI.
+func click(params: Dictionary) -> Variant:
+	var target: Variant = params.get("target")
+	if not target is Control or target.get_viewport() != get_tree().root:
+		return bridge.fail(Failure.INVALID_PARAMS, "Expected a main-window Control")
+
+	if not target.is_visible_in_tree() or (target is BaseButton and target.disabled):
+		return bridge.fail(Failure.INVALID_PARAMS, "Control is hidden or disabled")
+
+	if not _operation.is_empty() or _manual.has("button:left"):
+		return bridge.fail(Failure.INPUT_CONFLICT, "Input is busy or the left button is held")
+
+	var error: Variant = _claim()
+	if error is Failure:
+		return error
+
+	var position: Vector2 = target.get_global_transform_with_canvas() * (target.size * 0.5)
+	position = get_tree().root.get_final_transform() * position
+	_device.move(position, position - _device.cursor())
+	if (
+		not is_instance_valid(target) or not is_inside_tree()
+		or _writer == null or not _operation.is_empty() or _manual.has("button:left")
+		or get_tree().root.gui_get_hovered_control() != target
+	):
+		_release_writer_if_idle()
+		return bridge.fail(Failure.INVALID_PARAMS, "Control center is not the mouse target")
+
+	var button: Dictionary = InputPlan.event({ "button": "left" }, true, position)
+	_device.apply(button, true, _manual)
+	if _manual.has(button.id):
+		_device.apply(button, false, _manual)
+
+	_release_writer_if_idle()
+
+	return { "position": position, "delivered": true }
 
 
 func press(params: Dictionary) -> Variant:
@@ -241,15 +269,18 @@ func sequence(params: Dictionary) -> Variant:
 
 
 func hold_until(params: Dictionary) -> Variant:
-	if _scripts == null:
-		return bridge.fail(Failure.METHOD_NOT_FOUND, "Enable Script to use conditional input")
+	if _predicates == null:
+		return bridge.fail(
+			Failure.METHOD_NOT_FOUND,
+			"Enable Conditions or Script to use conditional input",
+		)
 
 	if not _operation.is_empty() or _closing:
 		return bridge.fail(Failure.INPUT_CONFLICT, "An input operation is already active")
 
-	var evaluation: Variant = _scripts.prepare(params)
-	if evaluation is Failure:
-		return evaluation
+	var predicate: Variant = _predicates.prepare(params)
+	if predicate is Failure:
+		return predicate
 
 	var plan: Variant = InputPlan.hold(params, _device.cursor(), _manual)
 	if plan is Failure:
@@ -267,12 +298,12 @@ func hold_until(params: Dictionary) -> Variant:
 
 	return _accept(
 		"hold_until",
-		plan.budget,
+		predicate.budget,
 		{
-			"evaluation": evaluation,
+			"evaluate": predicate.evaluate,
 			"initial": plan.initial,
 			"response": plan.response,
-			"limit": plan.limit,
+			"limit": predicate.limit,
 			"pending_delta": 0.0,
 			"pending_interval": false,
 			"condition": null,
@@ -286,7 +317,7 @@ func hold_until(params: Dictionary) -> Variant:
 
 func _accept(kind: String, budget: float, details: Dictionary) -> Dictionary:
 	_next_action += 1
-	var id := "%s:action:%d" % [handle, _next_action]
+	var id := "%s:action:%d" % [_service.id, _next_action]
 	_operation = {
 		"id": id,
 		"kind": kind,
@@ -298,7 +329,7 @@ func _accept(kind: String, budget: float, details: Dictionary) -> Dictionary:
 	}
 	_operation.merge(details, true)
 
-	return { "action": id, "status": "accepted" }
+	return { "action": id, "status": "accepted", "completionTimeoutMs": budget + 10000 }
 
 
 func _physics_process(delta: float) -> void:
@@ -367,16 +398,16 @@ func _conditional_tick(delta: float) -> void:
 
 		return
 
-	var result: Variant = action.evaluation.run()
+	var result: Variant = _predicates.sample(action.evaluate, action.waiting_seconds)
 	if not _same_action(action):
 		return
 
-	var error: Variant = _observe_condition(action, result)
-	if error is Failure:
-		_fail_condition(error)
+	if result is Failure:
+		_fail_condition(result)
 
 		return
 
+	action.condition = result
 	if _expired(action):
 		_finish("failed", "wall_time_budget")
 	elif action.condition.matched:
@@ -385,31 +416,6 @@ func _conditional_tick(delta: float) -> void:
 		_finish("completed", "simulation_time_limit")
 	else:
 		_hold_tick(action, delta)
-
-
-func _observe_condition(action: Dictionary, result: Variant) -> Variant:
-	if result is Failure:
-		return result
-
-	if not result is Dictionary or not result.get("matched") is bool or not result.has("value"):
-		return bridge.fail(
-			Failure.INVALID_PARAMS,
-			"Predicate must return {matched: bool, value: Variant}",
-		)
-
-	var value: Variant = _values.snapshot(result.value)
-	if value is Failure:
-		return value
-
-	action.condition = {
-		"matched": result.matched,
-		"value": value,
-		"clock": bridge.clock(),
-		"phase": "physics_before",
-		"simulation_seconds": action.waiting_seconds,
-	}
-
-	return null
 
 
 func _hold_tick(action: Dictionary, delta: float) -> void:
@@ -531,11 +537,10 @@ func _finish(outcome: String, reason: String) -> void:
 
 	_operation = { }
 	_last_result["input"] = observe_input()
-	var publication_clock: Dictionary = bridge.clock()
 	if action.kind == "hold_until":
-		_validate_completion(publication_clock)
-
-	bridge.publish(handle, "completed", _last_result, publication_clock)
+		_predicates.publish(_service, _last_result)
+	else:
+		_service.publish("completed", _last_result)
 
 	_closing = false
 	_release_writer_if_idle()
@@ -544,16 +549,6 @@ func _finish(outcome: String, reason: String) -> void:
 func _release_writer_if_idle() -> void:
 	if _manual.is_empty() and _operation.is_empty() and not _closing:
 		_writer = null
-
-
-func _validate_completion(at: Dictionary) -> void:
-	var error: Variant = bridge.publication_error(handle, "completed", _last_result, at)
-	if error is Failure:
-		_last_result.status = "failed"
-		_last_result.reason = "unsupported_result"
-		_last_result["error"] = { "code": error.code, "message": error.message }
-		if _last_result.condition != null:
-			_last_result.condition.erase("value")
 
 
 func observe_input() -> Dictionary:

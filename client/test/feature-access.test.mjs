@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { connect } from '../../addons/stagehand/client.mjs';
 import { launchFixture } from './fixture.mjs';
 
-test('default builtin installation includes Script and conditional Input', async () => {
+test('default feature installation includes Script and conditional Input', async () => {
   const fixture = await launchFixture();
-  const game = await connect(fixture.url, { token: fixture.token });
+  const game = await connect(fixture.connectionUrl);
 
   try {
-    const script = await game.root('Script');
-    const input = await game.root('Input');
+    const script = game.script;
+    const input = game.input;
     const source = `extends RefCounted
 
 func evaluate(_bindings: Dictionary) -> int:
@@ -26,11 +26,11 @@ func evaluate(_bindings: Dictionary) -> int:
 
 test('tree queries page through native matches and runtime metadata identifies the engine', async () => {
   const fixture = await launchFixture();
-  const game = await connect(fixture.url, { token: fixture.token });
+  const game = await connect(fixture.connectionUrl);
 
   try {
-    const tree = await game.root('SceneTree');
-    const runtime = await game.root('Runtime');
+    const tree = game.scene;
+    const runtime = game.runtime;
     const { scene } = await tree.current();
     const all = await tree.query({ root: scene, class: 'Node', limit: 1000 });
     const first = await tree.query({ root: scene, class: 'Node', limit: 2 });
@@ -39,8 +39,14 @@ test('tree queries page through native matches and runtime metadata identifies t
 
     assert.ok(all.nodes.length > 4);
     assert.equal(all.more, false);
-    assert.deepEqual(first.nodes.map(n => n.node.id), all.nodes.slice(0, 2).map(n => n.node.id));
-    assert.deepEqual(next.nodes.map(n => n.node.id), all.nodes.slice(2, 4).map(n => n.node.id));
+    assert.deepEqual(
+      first.nodes.map((n) => n.node.id),
+      all.nodes.slice(0, 2).map((n) => n.node.id),
+    );
+    assert.deepEqual(
+      next.nodes.map((n) => n.node.id),
+      all.nodes.slice(2, 4).map((n) => n.node.id),
+    );
     assert.equal(first.more, true);
     assert.deepEqual(end, { nodes: [], more: false });
     const filtered = await tree.query({ root: scene, name: 'Capsule', offset: 0, limit: 1 });
@@ -62,23 +68,17 @@ test('tree queries page through native matches and runtime metadata identifies t
 });
 
 test('facade-only configuration refuses undeclared signals through raw RPC', async () => {
-  const fixture = await launchFixture({ builtins: [] });
-  const game = await connect(fixture.url, { token: fixture.token });
+  const fixture = await launchFixture({ enabled: [] });
+  const game = await connect(fixture.connectionUrl);
 
   try {
-    const registry = await game.root('Registry');
-    const b = await game.findObject('B');
-
-    for (const [object, event] of [[registry, 'connection_closed'], [b, 'native_changed']]) {
-      await assert.rejects(
-        game.request('object.subscribe', { object: object.id, event }),
-        { code: -32602 },
-      );
-    }
-
-    assert.equal(await game.findObject('Object'), null);
-    assert.ok((await registry.invoke('list')).some((root) => root.id === b.id));
-    await assert.rejects(registry.invoke('get_tree'), { code: -32601 });
+    const b = game.service('B');
+    await assert.rejects(game.request('events.subscribe', { subscription: 'denied', id: b.id, event: 'native_changed' }), {
+      code: -32602,
+    });
+    assert.equal(game.object, undefined);
+    assert.ok((await game.listServices()).some((root) => root.id === b.id));
+    await assert.rejects(b.invoke('get_tree'), { code: -32601 });
   } finally {
     game.close();
     await fixture.stop();
@@ -86,16 +86,18 @@ test('facade-only configuration refuses undeclared signals through raw RPC', asy
 });
 
 test('declared native signals and published events work without Object', async () => {
-  const fixture = await launchFixture({ builtins: [] });
-  const game = await connect(fixture.url, { token: fixture.token });
-  const observer = await connect(fixture.url, { token: fixture.token });
-  const a = await game.findObject('A');
-  const watched = await observer.findObject('A');
+  const fixture = await launchFixture({ enabled: [] });
+  const game = await connect(fixture.connectionUrl);
+  const observer = await connect(fixture.connectionUrl);
+  const a = game.service('A');
+  const watched = observer.service('A');
   const native = [];
   const observed = [];
   const published = [];
   const stopNative = await a.subscribe('native_changed', ({ value }) => native.push(value));
-  const stopObserved = await watched.subscribe('native_changed', ({ value }) => observed.push(value));
+  const stopObserved = await watched.subscribe('native_changed', ({ value }) =>
+    observed.push(value),
+  );
   const stopPublished = await a.subscribe('changed', ({ value }) => published.push(value));
 
   try {
@@ -107,7 +109,10 @@ test('declared native signals and published events work without Object', async (
     // A response on the observer's connection follows its queued native event.
     await watched.observe();
     assert.deepEqual(observed, [[7]]);
-    await assert.rejects(a.subscribe('native_empty', () => {}), { code: -32602 });
+    await assert.rejects(
+      a.subscribe('native_empty', () => {}),
+      { code: -32602 },
+    );
 
     await stopNative();
     await a.invoke('emit_native', { value: 8 });
@@ -125,16 +130,17 @@ test('declared native signals and published events work without Object', async (
 });
 
 test('Object enables arbitrary native signals on unlisted references', async () => {
-  const fixture = await launchFixture({ builtins: ['Object'] });
-  const game = await connect(fixture.url, { token: fixture.token });
+  const fixture = await launchFixture({ enabled: ['scene', 'object.call', 'object.signals'] });
+  const game = await connect(fixture.connectionUrl);
   let stop;
 
   try {
-    const registry = await game.root('Registry');
-    const tree = await registry.call('get_tree');
+    const tree = await (await game.scene.current()).root.call('get_tree');
     const frames = [];
     let resolve;
-    const arrived = new Promise((done) => { resolve = done; });
+    const arrived = new Promise((done) => {
+      resolve = done;
+    });
     stop = await tree.subscribe('physics_frame', ({ value }) => {
       frames.push(value);
       resolve();
@@ -143,8 +149,8 @@ test('Object enables arbitrary native signals on unlisted references', async () 
     await arrived;
 
     assert.deepEqual(frames[0], []);
-    assert.ok(!(await game.objects()).some((root) => root.id === tree.id));
-    assert.equal(await game.findObject('Script'), null);
+    assert.ok(!(await game.listServices()).some((root) => root.id === tree.id));
+    assert.equal(game.script, undefined);
   } finally {
     await stop?.();
     game.close();

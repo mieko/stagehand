@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { connect } from '../../addons/stagehand/client.mjs';
-import { launchFixture } from './fixture.mjs';
+import { bundlerEnv, launchFixture } from './fixture.mjs';
 
 test('the client derives the RPC address from the HTTP or HTTPS base', async () => {
   const seen = [];
@@ -19,15 +20,26 @@ test('the client derives the RPC address from the HTTP or HTTPS base', async () 
     }
   }
 
-  for (const address of ['http://[::1]:1234/', new URL('https://game.example')]) {
+  for (const address of ['http://[::1]:1234/', new URL('https://game.example/#token=hidden')]) {
     await assert.rejects(connect(address, { WebSocket: Socket }), error => error === intercepted);
   }
+  for (const suffix of [
+    '?token=secret', '/rpc#token=secret', '#other=secret', '#token=',
+    '#token=a&token=b', '#token=%ZZ', '#token=a#token=b',
+  ]) {
+    await assert.rejects(connect('https://game.example' + suffix, { WebSocket: Socket }), TypeError);
+  }
+
+  await assert.rejects(
+    connect('http://:bad/#token=secret'),
+    error => error instanceof TypeError && !JSON.stringify(error).includes('secret'),
+  );
   assert.deepEqual(seen, ['ws://[::1]:1234/rpc', 'wss://game.example/rpc']);
   await assert.rejects(connect('ftp://game.example'), /http:\/\/ or https:\/\//);
 });
 
 test('a running game serves its client and separate API references', async (t) => {
-  const fixture = await launchFixture({ fixture: 'transport' });
+  const fixture = await launchFixture({ fixture: 'transport', token: 'a+b /?&#=%🦊' });
   t.after(fixture.stop);
   const base = fixture.url;
   const local = await mkdtemp(join(tmpdir(), 'stagehand-download-'));
@@ -42,8 +54,13 @@ test('a running game serves its client and separate API references', async (t) =
   assert.match(index, /access token/);
   assert.deepEqual(
     [...index.matchAll(/\]\(\.\/([^)]*)\)/g)].map((link) => link[1]),
-    ['client.mjs', 'api.md', 'game.md'],
+    ['client.mjs', 'client.d.mts', 'api.md', 'game.md'],
   );
+
+  const declaration = await fetch(base + '/client.d.mts');
+  assert.equal(declaration.status, 200);
+  assert.equal(await declaration.text(),
+    await readFile(new URL('../../addons/stagehand/client.d.mts', import.meta.url), 'utf8'));
 
   const reference = await fetch(base + '/api.md');
   assert.equal(reference.status, 200);
@@ -63,10 +80,13 @@ test('a running game serves its client and separate API references', async (t) =
   const path = join(local, 'client.mjs');
   await writeFile(path, Buffer.from(await clientAsset.arrayBuffer()));
 
-  const { connect: connectDownloaded } = await import(pathToFileURL(path));
-  const client = await connectDownloaded(base, { token: fixture.token });
+  const { connectStagehand: connectDownloaded } = await import(pathToFileURL(path));
+  const copied = new URL(base + '/#token=a%2Bb%20%2F%3F%26%23%3D%25%F0%9F%A6%8A');
+  assert.equal((await fetch(copied)).status, 200);
+  const client = await connectDownloaded(copied);
+  assert.ok(copied.hash.startsWith('#token='));
   t.after(() => client.close());
-  const game = await client.root('Fixture');
+  const game = client.service('Fixture');
   const message = 'from the matching client';
   assert.equal(await game.invoke('echo', { value: message }), message);
 
@@ -98,11 +118,22 @@ test('a published game bundle preserves core exports and adds named game calls',
 
   const bundled = await import(pathToFileURL(path));
   const core = await import('../../addons/stagehand/client.mjs');
-  assert.deepEqual(Object.keys(bundled), Object.keys(core));
+  assert.deepEqual(Object.keys(bundled).sort(), Object.keys(core).sort());
+  const declarations = await (await fetch(fixture.url + '/client.d.mts')).text();
+  const index = await (await fetch(fixture.url)).text();
+  assert.match(index, /\[Client types\]\(\.\/client\.d\.mts\)/);
+  assert.match(index, /\[Stagehand types\]\(\.\/stagehand\.d\.mts\)/);
+  const types = await (await fetch(fixture.url + '/stagehand.d.mts')).text();
+  assert.equal(types, await readFile('addons/stagehand/client.d.mts', 'utf8'));
+  const tools = await bundled.connectStagehand(fixture.connectionUrl);
+  t.after(() => tools.close());
+  assert.ok((await tools.listServices()).some(service => service.label === 'Fixture'));
+  assert.match(declarations, /interface Greeter extends RemoteService/);
+  assert.doesNotMatch(declarations, /from ['"]godot-stagehand['"]/);
 
-  const client = await bundled.connect(fixture.url, { token: fixture.token });
+  const client = await bundled.connect(fixture.connectionUrl);
   t.after(() => client.close());
-  assert.equal(await (await client.root('Fixture')).echo({ value: 'bundled' }), 'bundled');
+  assert.equal(await client.services.fixture.echo({ value: 'bundled' }), 'bundled');
 });
 
 test('loopback rejects foreign Host and browser Origin independently of token setup', async (t) => {
@@ -130,15 +161,15 @@ test('loopback rejects foreign Host and browser Origin independently of token se
 
   const client = await connect(fixture.url);
   t.after(() => client.close());
-  assert.equal(await (await client.root('Fixture')).invoke('echo', { value: true }), true);
+  assert.equal(await client.service('Fixture').invoke('echo', { value: true }), true);
 });
 
 test('standard extended lengths and fragmented replies work with the default client', async (t) => {
   const fixture = await launchFixture({ fixture: 'transport' });
   t.after(fixture.stop);
-  const client = await connect(fixture.url, { token: fixture.token });
+  const client = await connect(fixture.connectionUrl);
   t.after(() => client.close());
-  const game = await client.root('Fixture');
+  const game = client.service('Fixture');
 
   for (const size of [256, 256 * 1024, 2 * 1024 * 1024]) {
     const value = 'x'.repeat(size);
@@ -154,7 +185,7 @@ test('fragmented UTF-8 text survives split TCP writes and an interleaved ping', 
   t.after(() => socket.destroy());
 
   const request = Buffer.from(JSON.stringify({
-    jsonrpc: '2.0', id: '🌱', method: 'session.hello',
+    jsonrpc: '2.0', id: '🌱', method: 'session.hello', params: {protocol: 2},
   }));
   const split = request.indexOf(Buffer.from('🌱')) + 1;
   const first = frame(1, request.subarray(0, split), { final: false });
@@ -183,9 +214,9 @@ test('an authenticated message can take over five seconds while bytes keep arriv
   assert.equal(status, 101);
   t.after(() => socket.destroy());
 
-  socket.write(frame(1, Buffer.from('{"jsonrpc":"2.0","id":1,"method":"session.hello"}')));
+  socket.write(frame(1, Buffer.from('{"jsonrpc":"2.0","id":1,"method":"session.hello","params":{"protocol":2}}')));
   const [hello] = await readFrames(socket, 1);
-  assert.equal(JSON.parse(hello.body).result.protocol, 1);
+  assert.equal(JSON.parse(hello.body).result.protocol, 2);
 
   const requestPrefix = Buffer.from('{"jsonrpc":"2.0","id":2,');
   socket.write(frame(1, requestPrefix, { final: false }));
@@ -194,7 +225,7 @@ test('an authenticated message can take over five seconds while bytes keep arriv
     socket.write(frame(0, Buffer.from(' '), { final: false }));
   }
 
-  socket.write(frame(0, Buffer.from('"method":"objects.list"}')));
+  socket.write(frame(0, Buffer.from('"method":"services.list"}')));
   const [reply] = await readFrames(socket, 1);
   assert.equal(JSON.parse(reply.body).id, 2);
 });
@@ -308,3 +339,46 @@ function upgrade(base, extra = {}) {
     req.on('error', reject);
   });
 }
+
+test('staged addons produce identical downloads without exposing build paths', {
+  skip: !process.env.STAGEHAND_ESBUILD && 'Set STAGEHAND_ESBUILD to qualify a game bundle',
+}, async (t) => {
+  const tool = new URL('../../tools/bundle.mjs', import.meta.url);
+  const root = await mkdtemp(join(tmpdir(), 'stagehand-bundle-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  await writeFile(join(root, 'game.mjs'), "export * from 'godot-stagehand';\nexport const title = 'Demo';");
+  await writeFile(join(root, 'build.mjs'), `
+    import { buildClient } from ${JSON.stringify(tool.href)};
+    await buildClient({ entry: 'game.mjs', output: 'client.mjs', addon: process.argv[2] });
+  `);
+
+  const downloads = [];
+  for (const name of ['first', 'second']) {
+    await cp('addons/stagehand/client.mjs', join(root, name, 'client.mjs'));
+    execFileSync(process.execPath, ['build.mjs', name], {
+      cwd: root,
+      env: bundlerEnv(),
+    });
+    downloads.push(await readFile(join(root, 'client.mjs'), 'utf8'));
+  }
+  assert.ok(downloads[0] === downloads[1], 'The addon staging directory changed the client');
+  assert.match(downloads[0], /^\/\/ godot-stagehand\/client\.mjs$/m);
+  assert.match(downloads[0], /^\/\/ game\.mjs$/m);
+});
+
+test('bundling without esbuild gives the install command and needs no project setup', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'stagehand-no-esbuild-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink(join(process.cwd(), 'tools'), join(dir, 'tools'), 'junction');
+  const build = join(dir, 'tools/bundle.mjs');
+  await writeFile(join(dir, 'game.mjs'), "export * from 'godot-stagehand'");
+  assert.throws(
+    () => execFileSync(process.execPath, [build, 'game.mjs', 'out.mjs'], {
+      cwd: dir,
+      env: { ...process.env, PATH: '', NODE_PATH: '' },
+      stdio: 'pipe',
+    }),
+    /npm install --save-dev esbuild/,
+  );
+});

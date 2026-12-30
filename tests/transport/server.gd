@@ -3,13 +3,19 @@ extends "res://addons/stagehand/bridge.gd"
 
 func _ready() -> void:
 	app_name = "Greeter Demo"
-	register_object(self, "Fixture", "Fixture", { "echo": _echo })
+	expose("Fixture", self, { "operations": { "echo": handler(_echo) } })
 
 	var game_doc := "res://served/game.md"
 	var custom_client := "res://served/client.mjs"
 	var result: Error
 	if FileAccess.file_exists(custom_client):
-		result = serve_client(game_doc, custom_client, "res://served/api.md")
+		result = serve_client(
+			game_doc,
+			custom_client,
+			"res://served/api.md",
+			"res://served/client.d.mts",
+			"res://served/stagehand.d.mts",
+		)
 	else:
 		result = serve_client(game_doc)
 
@@ -26,5 +32,5 @@ func _ready() -> void:
 	print("STAGEHAND_READY ", get_port())
 
 
-func _echo(params: Dictionary) -> Variant:
+func _echo(params: Dictionary, _caller: Object) -> Variant:
 	return params.get("value")

@@ -1,12 +1,12 @@
 // Run in a persistent JS session or as an ordinary external bot:
-// STAGEHAND_URL=http://127.0.0.1:PORT STAGEHAND_TOKEN=... node examples.mjs
+// STAGEHAND_URL=http://127.0.0.1:PORT node examples.mjs
 // Abbreviated outputs below show the standalone fixture; other games differ.
 import { connect, GodotValue } from '../addons/stagehand/client.mjs';
 
-const game = await connect(process.env.STAGEHAND_URL, { token: process.env.STAGEHAND_TOKEN });
+const game = await connect(process.env.STAGEHAND_URL);
 
 try {
-  const input = await game.root('Input');
+  const input = game.input;
   const actions = await input.actions();
   console.log(
     'Available actions:',
@@ -14,7 +14,7 @@ try {
   );
   // => Available actions: [ …, 'move_forward', 'jump' ]
 
-  const tree = await game.root('SceneTree');
+  const tree = game.scene;
   const scene = (await tree.current()).scene;
   console.log('Scene:', await scene.get('name'));
   // => Scene: Fixture
@@ -32,7 +32,7 @@ try {
     // => Input outcome: { status: 'completed', reason: 'sequence_exhausted', applied_ticks: 12, … }
     console.log('Fresh input state:', await input.observe());
     // => Fresh input state: {
-    //      object: '…', value: { active_action: null, held_inputs: [], … }, clock: { … }
+    //      id: '…', value: { active_action: null, held_inputs: [], … }, clock: { … }
     //    }
     if (fixture && (await scene.get('input_ticks')) - before !== 12) {
       throw new Error('Fixture did not receive 12 movement ticks');

@@ -96,6 +96,12 @@ static func _discovery(app_name: String, assets: Dictionary, token_required: boo
 		markdown += "This server provides the client and documentation "
 		markdown += "matching the installed integration:\n\n"
 		markdown += "- [JavaScript client](./client.mjs)\n"
+		if assets.has("/client.d.mts"):
+			markdown += "- [Client types](./client.d.mts)\n"
+
+		if assets.has("/stagehand.d.mts"):
+			markdown += "- [Stagehand types](./stagehand.d.mts)\n"
+
 		markdown += "- [Stagehand API](./api.md)\n"
 		if assets.has("/game.md"):
 			var label := "Game API" if display_name.is_empty() else display_name + " API"
@@ -107,7 +113,7 @@ static func _discovery(app_name: String, assets: Dictionary, token_required: boo
 	markdown += "Stagehand clients connect using this server’s HTTP or HTTPS base address. "
 	markdown += "RPC communication\nuses WebSocket at `/rpc`. "
 	markdown += (
-		"Ask the game operator for the access token."
+		"Ask the game operator for the connection URL with its access token."
 		if token_required
 		else "This listener does not require an access token."
 	)

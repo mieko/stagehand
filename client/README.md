@@ -1,61 +1,175 @@
 # JavaScript client
 
-Import `addons/stagehand/client.mjs` from the Stagehand checkout or use your game's local
-client package. If all you have is a game address, you can download
-`/client.mjs` when the game serves it. The client runs as one module in Node
-22 or newer. The core module exports `connect`,
-`GodotValue` and `RpcError`. A runtime without a
-global WebSocket can pass a constructor in `connect(address, {token, WebSocket})`.
-Keep a client connected to reuse handles and subscriptions; call `close()` when done.
+Use the [Stagehand guide](../addons/stagehand/api.md) for a first tour.
+This page covers writing a script that drives a game, then
+[building a client](#service-bindings) for others to use.
 
-See the [wire protocol](../addons/stagehand/api.md) for message and value formats when
-writing clients in other languages.
+## Connect
 
-`await game.findObject(label)` looks up the current registered objects and returns
-the first matching object, or `null` if none matches. Use `game.objects()` for
-descriptors and `game.object(id)` when you already have a specific handle.
-
-Every bridge exposes a `Registry` root, including when optional builtins are off:
+With the game's `client.mjs` beside your script, pass the connection URL
+to `connectStagehand` to get the Stagehand tools and services directly:
 
 ```js
-const registry = await game.root('Registry');
-const roots = await registry.list();
+import { connectStagehand } from './client.mjs';
 
-console.log(roots.map(({ label, kind, version }) => ({ label, kind, version })));
+const game = await connectStagehand(url);
+console.table(await game.listServices(), ['id', 'label', 'operations']);
 ```
 
-The list includes Registry itself and reflects current registrations/removals.
-`game.objects()` returns the same descriptors, including any declared API version.
-`game.session` is the initial handshake snapshot, not a live cache.
+The stock client's `connect` does the same thing. A game can provide its
+own `connect` that returns a higher-level API instead.
 
-`await game.root(label)` uses the same first-match lookup, caches the handle
-until the object is removed or the connection closes, and throws if it is absent.
-It's a convenience for required named endpoints, including ordinary game-owned
-registrations. Builtins use their names as both label and kind; for example,
-`findObject('Input')` and `builtin('Input')` both use the default `Input` wrapper.
+Keep the connection open while you use its objects and subscriptions.
+`game.session` is the initial snapshot. `game.listServices()` refreshes the
+list. Call `game.close()` when you're done.
 
-`connect(address, { token })` accepts the game's HTTP or HTTPS base address,
-such as `http://localhost:49152`. The client opens WebSocket at `/rpc`. Remote use
-requires an explicit [game-side bind address](../addons/stagehand/README.md#remote-connections).
+The client is a single ES module. The examples use Node.js. In a compatible
+runtime without a global WebSocket, pass a constructor as
+`connectStagehand(url, { WebSocket })`.
 
-See the [addon usage guide](../addons/stagehand/README.md) for game-side setup and
-[development commands](../docs/development.md) for the isolated integration suite.
+## Calling a game service
 
-## Builtin methods
+`game.service(label)` finds a service by its public name. An absent name
+returns `undefined`. If several services share a name, use `game.serviceById(id)`
+with an ID from the table instead.
 
-Builtin wrappers expose [their operations](../addons/stagehand/api.md#optional-builtin-operations)
-as named methods with the same parameters, for example `runtime.info()` or
-`script.evaluate({source, bindings})`. See [recording](../docs/recording.md) for a
-complete capture/retrieval example.
+The [inventory example](../addons/stagehand/README.md#publish-a-service)
+publishes two methods:
 
-`input.moveMouse()` invokes `move_mouse`; the scheduled helpers below also wait
-for completion. `screen.capture()` decodes the PNG into `image: Buffer` alongside
-its capture metadata. Generic `invoke()`, observations and subscriptions remain
-available, and `.remote` exposes the original handle.
+```js
+const inventory = game.service('Inventory');
+await inventory.equip(2, 'sword');
+await inventory.drop(2);
+```
 
-The Object root takes an explicit target, for example
-`await objects.get({target: node, property: 'name'})`. In contrast,
-`await node.get('name')` inspects that node through the same root.
+Methods with a [signature](../docs/protocol.md#registered-methods) take
+positional arguments. Leave off trailing arguments to use defaults;
+passing `undefined` explicitly is an error. Methods without a signature
+take one optional object, for example `inventory.trade({ offer: 'map' })`.
+
+`await inventory.describe()` lists the available operations. They're also
+available on services returned by other calls. Use brackets for names
+like `inventory['say-hi']('hello')`. If a name collides with a property
+of the handle, use `inventory.invoke('observe', params)`.
+
+## Interacting with controls
+
+For [menu discovery](../addons/stagehand/api.md#find-and-click-a-button),
+use `scene.query`. Ask for `visible_in_tree` rather than `visible` to account
+for hidden parents. Some games use translation keys for button text.
+
+Once you know the name, `scene.one` gives you a live handle or reports the
+first two matching paths on ambiguity. To type into a field:
+
+```js
+const field = await game.scene.one({ name: 'PlayerName' });
+await field.click();
+await game.input.press({ key: 'A', text: 'a' });
+await game.input.release({ key: 'A' });
+```
+
+## Waiting for a result
+
+A method returns the game's immediate reply. For work that takes time,
+choose the wait that matches what the game publishes:
+
+- **A state that stays visible.** Use `waitFor` on a service that offers
+  observations and a `changed` event. It subscribes before reading, so it
+  also catches a state that's already visible.
+- **A one-time result.** Use `perform` when the service returns an action ID
+  and publishes a matching `completed` event. Use `start` instead if you
+  need the ID before completion.
+- **A precise physics tick.** Use [waitUntil or holdUntil](#wait-or-hold).
+  A client-side state check can miss a brief change.
+
+For example, wait for a match to be ready:
+
+```js
+const match = game.service('Table');
+const state = await match.waitFor(s => s.ready, { timeoutMs: 5000 });
+```
+
+If the game publishes `completed` events with action IDs, submit a move
+and wait for its result in one call:
+
+```js
+const result = await match.perform('play', { card });
+```
+
+Or split submission from completion. These are alternatives; don't
+send the same move twice.
+
+```js
+const action = await match.start('play', { card });
+console.log(action.id);
+const result = await action.finished;
+```
+
+`perform` and `start` subscribe to `completed` before submitting, match the receipt's
+`action` ID on that service and return the full terminal value, even if it
+arrives before the reply. Check the game's status in that value. For a plain
+RPC with no completion event, use `invoke`.
+
+- The local wait defaults to 30 seconds. An accepted receipt can supply
+  `completionTimeoutMs` starting at acceptance. An explicit `timeoutMs`
+  instead bounds the whole wait, including setup. Individual RPCs still
+  have a 10-second reply limit.
+- Aborting before subscription readiness prevents submission. Aborting
+  after submission stops waiting locally. Only tools with explicit controls
+  can cancel the work itself.
+- A lost result rejects with `error.submitted === true` and, if known,
+  `error.action`. A host refusal retains its RPC code. Check the game's
+  state before deciding what to do. Stagehand never replays a move.
+
+## Subscriptions
+
+For raw events, `await match.subscribe(name, listener, {signal, onError})`
+returns a stop function. Install the listener before triggering the event.
+Aborting also stops the subscription. `onError` receives event encoding errors.
+`waitFor` and `perform` reject on a failed stream.
+
+```js
+const stop = await match.subscribe('changed', ({ value }) => console.log(value));
+// Later, when you no longer need updates:
+await stop();
+```
+
+Service events carry the published value. With `object.signals`, use the same
+method on a native object to receive its signal arguments as an array.
+
+## Spectating
+
+If a game exposes a [Spectator service](../addons/stagehand/README.md#let-someone-watch),
+you can watch even when all input comes from a human.
+
+```js
+for await (const frame of game.spectate()) {
+  console.log(frame.view);
+}
+```
+
+The first read returns the current view as soon as it's ready, even if the
+game is idle. Later reads wait for a distinct view. For one change at a REPL:
+
+```js
+const frame = await game.spectateOnce({ timeoutMs: 15_000 });
+if (frame) console.log(frame.view);
+```
+
+Both forms share progress per connection and live service. A one-shot wait
+returns `null` on idle timeout (default 30 seconds) and keeps its place.
+The iterator waits through idle periods. Break from the loop after a delivery,
+or pass an `AbortSignal` to interrupt a pending read. Abort, disconnect and
+service retirement reject a pending read. A new connection starts fresh.
+
+Allow one outstanding wait per viewpoint. Fast updates can coalesce. Include a
+public revision in the view if your game needs to indicate missed changes.
+Observation sends no game actions. The host controls which other operations
+the observer may use.
+
+The convenience methods select a single listed Spectator v2. With multiple
+viewpoints, use `game.service('RedTeam').spectate()`. A returned unlisted
+viewpoint such as `await matches.watch(matchId)` works the same way.
 
 ## Input completion and cancellation
 
@@ -64,6 +178,7 @@ The Object root takes an explicit target, for example
 `moveMouseTo()` and `holdUntil()` await the terminal result directly.
 
 ```js
+const input = game.input;
 const accepted = await input.startSequence({
   ticks: 120,
   events: [{ at_tick: 0, pressed: true, input: { action: 'move_forward' } }],
@@ -78,24 +193,52 @@ removed endpoint rejects `finished` if the terminal result was not received.
 An RPC timeout does not cancel work. The client never retries mutations or
 reconnects automatically; an uncertain action may already have happened.
 
-For ordinary wheel scrolling, `await input.scroll({vertical: 2, position})` delivers
+For ordinary wheel scrolling, `await game.input.scroll({vertical: 2, position})` delivers
 one press/release wheel pulse with factor 2. Positive factors scroll down/right;
 negative scroll up/left. `horizontal` is optional. Coordinates follow the same
 main-window event convention as mouse motion. This is native event injection,
 not OS cursor movement or guaranteed pixel displacement.
 
+## Wait or hold
+
+With Conditions enabled, `game.waitUntil()` takes no input ownership. For a
+game-provided check, use its registered name:
+
+```js
+const result = await game.waitUntil({
+  until: { name: 'ready_to_play' },
+  maxSimulationSeconds: 5,
+});
+if (result.reason === 'condition_matched') console.log(result.condition.value);
+```
+
+To compare a property, enable `object.read` too. Use the same condition with Input
+when a key must be released on the matching physics tick:
+
+```js
+const player = await game.scene.one({ name: 'Player' });
+const until = { object: player, property: 'climbing', equals: true };
+await game.input.holdUntil({ hold: [{ key: 'W', physical: true }], until, maxSimulationSeconds: 5 });
+```
+
+`game.startWaitUntil(params)` gives you `finished`, `cancel()` and `getStatus()`.
+One passive wait per connection can run alongside input. Inspect
+`(await game.conditions.observe()).value` for names and
+property/script support. A simulation limit can finish without a match.
+See [conditions](../docs/protocol.md#conditions) for timing and results.
+
 ## GDScript predicates
 
 `gdPredicate(predicate, bindings = {})` returns `{source, bindings}` for spreading
-into `input.holdUntil()`, `startHoldUntil()` or the underlying wire operation.
-Select Script and Input in the game first. The helper generates complete GDScript;
+into `game.waitUntil()`, `game.input.holdUntil()` or their start variants.
+Enable `script` and `conditions`. Add `input` for holds.
+The helper generates complete GDScript;
 the game compiles and runs it. This example assumes a live `capsule` reference:
 
 ```js
-import { gdPredicate } from '../addons/stagehand/client.mjs';
+import { gdPredicate } from './client.mjs';
 
-const input = await game.root('Input');
-const accepted = await input.startHoldUntil({
+const accepted = await game.input.startHoldUntil({
   ...gdPredicate(
     {
       value: 'capsule.global_position.y',
@@ -104,18 +247,18 @@ const accepted = await input.startHoldUntil({
     { capsule },
   ),
   hold: [{ key: 'W', physical: true }],
-  max_simulation_seconds: 3,
+  maxSimulationSeconds: 3,
 });
 const result = await accepted.finished;
 console.log(result.reason, result.condition?.value);
 ```
 
-Use `input.holdUntil(params)` when you only need the final result.
+Use `game.input.holdUntil(params)` when you only need the final result.
 
 The object form samples `value` once, then uses that local in `matched`. The
 string form `gdPredicate('capsule.position.y >= 1.5', {capsule})` returns matched
-with `value:null`, because no separate observation was requested. The game's
-predicate contract requires a real bool; the helper does not coerce truthiness.
+with `value:null`, because no separate observation was requested. The game
+requires a boolean; the helper does not coerce truthiness.
 
 Named bindings become typed local variables inside each evaluator invocation.
 Values remain normal native bindings, never source literals. Invalid identifiers,
@@ -124,123 +267,120 @@ object-form `value`) are rejected. The engine remains the source compiler and
 checks game-specific symbols. Use raw `{source,bindings}` for more involved
 evaluators or other binding keys.
 
-See [the wire contract](../addons/stagehand/api.md#conditional-input) for response sequences,
+See [conditional input](../docs/protocol.md#conditional-input) for response sequences,
 budgets, snapshots, cleanup and synchronous execution limits.
 
-## Subscribing to native signals
+## Optional TypeScript bindings
 
-`remote.subscribe(name, listener)` supports both declared endpoint events and native
-signals. Without the Object builtin, the game must declare that name in the
-endpoint's `events`; matching native signals are connected automatically. With
-Object enabled, clients can inspect and subscribe to arbitrary native signals on
-known objects. `remote.inspect()`, `get(property)`, `set(property, value)` and
-`call(method, ...args)` also require Object and provide native inspection and calls.
-See [security](../docs/security.md) for builtin permissions.
+**Using a game that ships types?** Save the linked `client.d.mts` and, if
+offered, `stagehand.d.mts` beside `client.mjs`. Import the JavaScript file
+as usual. No generation is needed.
 
-Install the subscription before triggering the operation:
+**Writing against a running game without custom types?** Generate a local
+snapshot of its listed services. This reads their signatures without
+invoking any gameplay or downloading code.
 
-```js
-const stop = await object.subscribe('changed', (event) => console.log(event.value));
-await object.invoke('increment', { amount: 1 });
-await stop();
+Copy the game's connection URL. From a Stagehand checkout, with the URL in
+`STAGEHAND_URL`, run:
+
+```sh
+printf '%s' "$STAGEHAND_URL" | node tools/types.mjs --out ./generated
 ```
 
-Subscribe resolves when both ends are ready. Native signals deliver an array of
-arguments; published events carry the supplied value. Calling `stop()` immediately
-detaches the client listener; its Promise reports the server's unsubscribe
-acknowledgment or failure.
+Pass `--addon path/to/restricted/addon` to copy that distribution's trusted
+client and declarations. Choose a fresh output directory. Keep private
+service details out of any public bundle.
 
-## Wrapper factories
+```ts
+import { connect } from './generated/client.mjs';
+import { services } from './generated/bindings.mjs';
 
-Wrapper factories are optional: ordinary remote objects already support `invoke()`,
-`observe()` and subscriptions. To add your own client-side methods, pass an object
-literal mapping remote types to synchronous wrapper functions:
+const game = await connect(url, { services });
+const inventory = game.services.inventory;
+if (inventory) await inventory.drop(2);
+game.close();
+```
+
+Generated bindings keep the host label, with a lower camelCase JS key for a
+PascalCase label such as `Inventory`. If `inventory` also exists, each keeps
+its original spelling. The snapshot covers unambiguous listed game services. Each lookup checks
+the current instance's contract, version, required methods and signatures.
+If they don't match the alias is `undefined`. `game.service(label)` stays
+generic. Regenerate when the API changes.
+For richer results and returned-only services, see [a game client](#a-game-client).
+
+## Service bindings
+
+The host in [Know who's asking](../addons/stagehand/README.md#know-whos-asking)
+publishes a table under the name `Table`. To make it available as
+`game.services.match`, give it a local name and specify the API you expect:
 
 ```js
-const game = await connect(address, {
-  token,
-  wrappers: {
-    Dingus: (remote) => ({
-      hello: () => remote.invoke('hello'),
-    }),
+const match = { label: 'Table', contract: 'Match', version: '1', requires: ['play'] };
+const game = await connectStagehand(url, { services: { match } });
+```
+
+Here `label` picks the table, `contract` identifies the API and `requires`
+lists the methods you depend on. By default the contract is the local key
+and the label is the contract. If the service is absent or its API doesn't
+match, `game.services.match` is `undefined`. If several services share the
+label, the lookup throws. Pick an ID from `await game.listServices()` and
+use `game.serviceById(id)`.
+
+Omit `bind` to use the host's methods directly. Check optional methods
+before calling them. See the [typed example](test/services.mts).
+
+### A game client
+
+Use `defineGame` to give players a single `connect` function. Set `root`
+to return a particular service rather than the whole client. Re-export
+Stagehand so `connectStagehand` still opens the tools directly.
+
+```js
+import { defineGame } from 'godot-stagehand';
+export * from 'godot-stagehand';
+
+export const connect = defineGame({
+  services: {
+    match: { label: 'Table', contract: 'Match', version: '1', requires: ['play'] },
   },
+  root: 'match',
 });
-
-const dingus = await game.findObject('My dingus');
-console.log(await dingus.hello());
-// => Hello from Godot!
 ```
 
-On the Godot side, register that object's `kind` as `"Dingus"`. Its label
-(`"My dingus"`) is independent of its type. For builtin kinds, the factory receives
-Stagehand's default wrapper; other kinds receive a generic `RemoteObject`. Return
-whatever object you want callers to use: a class instance or a plain object, with
-no inheritance requirement.
-Each returned wrapper represents one remote object on one connection. If caching
-wrappers, keep a separate cache per connection keyed by object identity.
+Now `const table = await connect(url)` returns the table itself. A missing
+or incompatible root fails the connection. Close it with `table.client.close()`.
 
-For methods that simply forward named parameters, use `forwardMethods`:
+To combine several calls into one player action, add a `bind` function to
+the `match` definition. For example, suppose `play` returns the previous
+decision revision and only this move can advance it:
 
 ```js
-import { connect, forwardMethods } from '../addons/stagehand/client.mjs';
-
-const game = await connect(address, {
-  token,
-  wrappers: {
-    example: forwardMethods(['hello']),
-  },
-});
-
-const greeter = await game.root('Greeter');
-console.log(await greeter.hello());
-console.log(await greeter.remote.describe());
+function bind(remote) {
+  return {
+    client: remote.client,
+    async play(card) {
+      const { before } = await remote.invoke('play', { card });
+      return remote.waitFor(state => state.ready && state.revision > before);
+    },
+  };
+}
 ```
 
-`forwardMethods(names)` returns a wrapper factory. Each generated method accepts
-one named-parameter object and returns `remote.invoke(name, params)` unchanged;
-omitting parameters sends an empty object. Results, errors and native values follow
-the ordinary client behavior. The underlying `RemoteObject` is available as
-`.remote` for observations, subscriptions and other generic operations. Names are
-required to be nonempty strings; `remote` and `then` are reserved.
-Operations are not discovered or validated against the endpoint until invoked.
-Use a custom factory when methods need argument or result conversion.
+If other moves can advance the revision, use an [action ID](#waiting-for-a-result)
+to identify the right result. The client caches the wrapper per live ID,
+including services returned by other calls. A replacement gets a new wrapper.
 
-The same factory path handles discovery, returned references, nested arrays/maps,
-observations and events. Wrapped objects can also be passed back as RPC arguments.
-Types without a factory remain ordinary `RemoteObject`s.
+`bind` runs synchronously. Use `setup(game, options)` on `defineGame` for
+asynchronous initialization. It runs once before `connect` returns; an
+exception closes the connection. Set `address` for a default URL. Callers
+can pass extra bindings, but the game's bindings take precedence.
 
-To add consumer methods while retaining Stagehand's builtin helpers, extend the
-wrapper you receive:
+Use `createSpectator(waitFor, project)` to provide [`spectate` and `spectateOnce`](#spectating).
+Pass a bound `waitFor` and a synchronous projection returning `null` while
+unsettled or `{ key, view, ...details }`. Use a stable data value as the key.
+Only the view and details go to the caller. Forward the wait options to
+`remote.waitFor`, including `timeoutMs: null` for continuous observation.
 
-```js
-const game = await connect(address, {
-  token,
-  wrappers: {
-    Input: (input) =>
-      Object.assign(input, {
-        tap: (descriptor) =>
-          input.sequence({
-            ticks: 1,
-            events: [{ at_tick: 0, pressed: true, input: descriptor }],
-          }),
-      }),
-  },
-});
-
-const input = await game.root('Input');
-await input.tap({ key: 'W', physical: true });
-console.log(await input.actions());
-```
-
-`Object.assign` retains class methods, including Input's completion helpers and
-Screen's PNG decoding; spreading the instance into a plain object does not.
-Return a different object when you intentionally want a replacement. Factories
-apply to discovery and references returned in results/events alike.
-
-Your `wrappers` entries affect this connection only. Builtin handles are cached,
-and each lookup uses the current factories. Assign `game.wrappers.Dingus = factory`
-for subsequent lookups; objects you've already received keep their wrappers.
-
-Factories must synchronously return an object. Factory errors reject the affected
-RPC result; errors while wrapping a notification are emitted through the client's
-`error` event. Install an error listener if your factories can fail on event data.
+See [bundling a game client](../addons/stagehand/README.md#bundle-a-game-specific-client)
+to ship the module and its declarations with your game.

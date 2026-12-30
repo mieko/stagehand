@@ -1,5 +1,7 @@
 {
   "name": "godot-stagehand",
+  "version": "2.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "exports": "./addons/stagehand/client.mjs",
@@ -7,6 +9,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "test:types": "node client/test/types.mjs",
     "test": "node --test --test-concurrency=1 client/test/*.test.mjs"
   }
 }

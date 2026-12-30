@@ -30,3 +30,39 @@ offset_bottom = 220.0
 [node name="Contents" type="Control" parent="ScrollTarget"]
 custom_minimum_size = Vector2(60, 1000)
 layout_mode = 2
+
+[node name="Disabled" type="Button" parent="."]
+offset_left = 80.0
+offset_top = 4.0
+offset_right = 120.0
+offset_bottom = 40.0
+disabled = true
+
+[node name="Behind" type="Button" parent="."]
+offset_left = 128.0
+offset_top = 4.0
+offset_right = 170.0
+offset_bottom = 40.0
+
+[node name="Cover" type="Button" parent="."]
+offset_left = 128.0
+offset_top = 4.0
+offset_right = 170.0
+offset_bottom = 40.0
+
+[node name="Typing" type="LineEdit" parent="."]
+offset_left = 20.0
+offset_top = 130.0
+offset_right = 215.0
+offset_bottom = 170.0
+
+[node name="HiddenMenu" type="Control" parent="."]
+visible = false
+
+[node name="HiddenPlay" type="Button" parent="HiddenMenu"]
+text = "Play"
+
+[node name="HiddenGroup" type="Node3D" parent="."]
+visible = false
+
+[node name="HiddenMesh" type="Node3D" parent="HiddenGroup"]

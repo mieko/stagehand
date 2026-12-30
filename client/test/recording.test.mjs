@@ -4,21 +4,21 @@ import { connect } from '../../addons/stagehand/client.mjs';
 import { launchFixture } from './fixture.mjs';
 
 async function recording(t, {
-  builtins = ['PropertyRecorder', 'Script', 'SceneTree', 'Object'], ...options
+  enabled = ['record.properties', 'record.methods', 'script', 'conditions', 'scene', 'object.read', 'object.call', 'object.write', 'object.signals'], ...options
 } = {}) {
-  const fixture = await launchFixture({fixture: 'recording', builtins, ...options});
-  let game = await connect(fixture.url, {token: fixture.token});
+  const fixture = await launchFixture({fixture: 'recording', enabled, ...options});
+  let game = await connect(fixture.connectionUrl);
   t.after(async () => {
     game.close();
     await fixture.stop();
   });
 
-  const recorder = await game.root('PropertyRecorder');
-  const {scene} = await (await game.root('SceneTree')).current();
+  const recorder = game.recorder;
+  const {scene} = await game.scene.current();
 
   const reconnect = async () => {
     game.close();
-    game = await connect(fixture.url, {token: fixture.token});
+    game = await connect(fixture.connectionUrl);
 
     return game;
   };
@@ -28,7 +28,7 @@ async function recording(t, {
 
 test('native recorder checks cover snapshots, boundaries, bounds and real animation reads', async t => {
   const {game, fixture, scene} = await recording(t);
-  const script = await game.root('Script');
+  const script = game.script;
   if (process.env.STAGEHAND_REQUIRE_NON_DOTNET === '1') {
     const features = await script.evaluate({source: `extends RefCounted
 
@@ -55,11 +55,11 @@ func evaluate(bindings: Dictionary) -> void:
 
 test('recorder retains aligned native pages after disconnect without a consumer wrapper', async t => {
   const {game, recorder, scene, reconnect} = await recording(t);
-  assert.equal(recorder.remote.client, game);
+  assert.equal(recorder.client, game);
   const indexed = await recorder.inspect({object: scene, indexed: 'global_transform:origin'});
   assert.equal(indexed.value.type, 'Vector3');
 
-  await recorder.start({
+  await recorder.record({
     tracks: [
       {object: scene, property: 'counter'},
       {object: scene, property: 'payload'},
@@ -67,7 +67,7 @@ test('recorder retains aligned native pages after disconnect without a consumer 
     phase: 'signal', source: scene, signal: 'measured', every_n: 2, max_samples: 70,
   });
   await scene.call('emit_samples', 140);
-  const retained = await (await reconnect()).root('PropertyRecorder');
+  const retained = (await reconnect()).recorder;
   const first = await retained.read();
   const next = await retained.read({offset: first.next_offset});
 
@@ -86,7 +86,7 @@ test('recorder retains aligned native pages after disconnect without a consumer 
 test('bounded recorder pages transfer large native snapshots', async t => {
   const {recorder, scene} = await recording(t);
   await scene.set('payload', 'x'.repeat(60_000));
-  await recorder.start({
+  await recorder.record({
     tracks: [{object: scene, property: 'payload'}],
     phase: 'signal', source: scene, signal: 'measured', max_samples: 32,
   });
@@ -115,7 +115,7 @@ func evaluate(bindings: Dictionary) -> Dictionary:
     sample.twice = bindings.scene.counter * 2
     return sample
 `;
-  await recorder.start({
+  await recorder.record({
     tracks: [
       {object: scene, property: 'counter'},
       {source, bindings: {scene}, label: 'twice'},
@@ -137,18 +137,18 @@ func evaluate(bindings: Dictionary) -> Dictionary:
 });
 
 test('scripted inspection requires Script; native reads remain independently available', async t => {
-  const {recorder, scene} = await recording(t, {builtins: ['PropertyRecorder', 'SceneTree']});
+  const {recorder, scene} = await recording(t, {enabled: ['record.properties', 'record.methods', 'scene']});
   const source = 'extends RefCounted\nfunc evaluate(_bindings: Dictionary) -> int:\n\treturn 42\n';
 
   assert.equal((await recorder.inspect({object: scene, method: 'read_counter'})).value, 0);
   await assert.rejects(recorder.inspect({source}), /Enable Script/);
-  await assert.rejects(recorder.start({tracks: [{source}]}), /Enable Script/);
-  assert.equal((await recorder.remote.observe()).value.state, 'empty');
+  await assert.rejects(recorder.record({tracks: [{source}]}), /Enable Script/);
+  assert.equal((await recorder.observe()).value.state, 'empty');
 });
 
 test('one-shot scripted inspection leaves the active capture unchanged', async t => {
   const {recorder, scene} = await recording(t);
-  await recorder.start({
+  await recorder.record({
     tracks: [{object: scene, property: 'counter'}],
     phase: 'signal', source: scene, signal: 'measured',
   });
@@ -168,7 +168,7 @@ func evaluate(bindings: Dictionary) -> int:
 
 test('script readings at skeleton completion observe modified poses in their chosen space', async t => {
   const {game, recorder, scene} = await recording(t);
-  const script = await game.root('Script');
+  const script = game.script;
   const skeleton = await script.evaluate({source: `extends RefCounted
 
 func evaluate(bindings: Dictionary) -> Skeleton3D:
@@ -186,7 +186,7 @@ func evaluate(bindings: Dictionary) -> Skeleton3D:
   const unsubscribe = await recorder.subscribe('stopped', stopped);
 
   try {
-    await recorder.start({
+    await recorder.record({
       tracks: [
         {object: skeleton, method: 'get_bone_global_pose', args: [0]},
         {object: skeleton, property: 'global_position'},
@@ -225,8 +225,8 @@ func evaluate(bindings: Dictionary) -> int:
         })
     return 99
 `;
-  await recorder.start({
-    tracks: [{source, bindings: {recorder, scene}}],
+  await recorder.record({
+    tracks: [{source, bindings: {recorder: await recorder.client.scene.one({ name: 'PropertyRecorder' }), scene}}],
     phase: 'signal', source: scene, signal: 'measured',
   });
   await scene.call('emit_samples', 2);
@@ -247,8 +247,8 @@ func evaluate(bindings: Dictionary) -> int:
     })
     return nested.code
 `;
-  await recorder.start({
-    tracks: [{source, bindings: {recorder, scene}}],
+  await recorder.record({
+    tracks: [{source, bindings: {recorder: await recorder.client.scene.one({ name: 'PropertyRecorder' }), scene}}],
     phase: 'signal', source: scene, signal: 'measured', max_samples: 1,
   });
   await scene.call('emit_signal', 'measured');
@@ -279,8 +279,8 @@ func _notification(what: int) -> void:
         fixture.set_meta("admission_restart_code", restarted.get("code"))
 `;
 
-  await assert.rejects(recorder.start({
-    tracks: [{source, bindings: {recorder, scene}}], max_samples: 0,
+  await assert.rejects(recorder.record({
+    tracks: [{source, bindings: {recorder: await recorder.client.scene.one({ name: 'PropertyRecorder' }), scene}}], max_samples: 0,
   }), {code: -32602});
 
   assert.equal((await recorder.observe()).value.state, 'empty');
@@ -296,7 +296,7 @@ func evaluate(bindings: Dictionary) -> int:
     bindings.scene.notify_property_list_changed()
     return 1
 `;
-  await recorder.start({
+  await recorder.record({
     tracks: [
       {object: scene, property: 'dynamic_value'},
       {source, bindings: {scene}},
@@ -316,7 +316,7 @@ test('native admission observes a getter removing its own property', async t => 
   const {recorder, scene} = await recording(t);
   await scene.set('remove_dynamic_on_read', true);
 
-  await assert.rejects(recorder.start({
+  await assert.rejects(recorder.record({
     tracks: [{object: scene, property: 'dynamic_value'}],
     phase: 'signal', source: scene, signal: 'measured',
   }), /Read property no longer exists/);
@@ -328,7 +328,7 @@ test('native admission observes a getter removing its own property', async t => 
 
 test('inspection and failed admission release native readers before the next capture', async t => {
   const {game, recorder, scene} = await recording(t);
-  const script = await game.root('Script');
+  const script = game.script;
   const connections = () => script.evaluate({source: `extends RefCounted
 
 func evaluate(bindings: Dictionary) -> int:
@@ -349,12 +349,12 @@ func evaluate(bindings: Dictionary) -> int:
     {tracks: [{...track, label: 5}]},
     {tracks: [track, {object: scene, property: 'missing'}]},
   ]) {
-    await assert.rejects(recorder.start(params));
+    await assert.rejects(recorder.record(params));
     assert.equal(await connections(), baseline);
     assert.equal((await recorder.observe()).value.state, 'empty');
   }
 
-  await recorder.start({
+  await recorder.record({
     tracks: [track], phase: 'signal', source: scene, signal: 'measured',
   });
   await scene.call('emit_signal', 'measured');
@@ -366,7 +366,7 @@ func evaluate(bindings: Dictionary) -> int:
 
 test('script bindings own freed-object handling instead of a blanket liveness gate', async t => {
   const {game, recorder, scene} = await recording(t);
-  const script = await game.root('Script');
+  const script = game.script;
   const target = await script.evaluate({source: `extends RefCounted
 
 func evaluate(bindings: Dictionary) -> Node:
@@ -379,7 +379,7 @@ func evaluate(bindings: Dictionary) -> Node:
 func evaluate(bindings: Dictionary) -> bool:
     return is_instance_valid(bindings.target)
 `;
-  await recorder.start({
+  await recorder.record({
     tracks: [{source, bindings: {target}}],
     phase: 'signal', source: scene, signal: 'measured', max_samples: 2,
   });
@@ -398,7 +398,7 @@ func evaluate(bindings: Dictionary) -> bool:
 
 test('admission rejects a native track freed by a later reading before connecting watchers', async t => {
   const {game, recorder, scene} = await recording(t);
-  const script = await game.root('Script');
+  const script = game.script;
   const target = await script.evaluate({source: `extends RefCounted
 
 func evaluate(bindings: Dictionary) -> Node3D:
@@ -413,7 +413,7 @@ func evaluate(bindings: Dictionary) -> int:
     return 1
 `;
 
-  await assert.rejects(recorder.start({
+  await assert.rejects(recorder.record({
     tracks: [
       {object: target, property: 'position'},
       {source, bindings: {target}},
@@ -450,8 +450,8 @@ func _notification(what: int) -> void:
         var restarted: Variant = owner.start({"tracks": [{"object": fixture, "property": "counter"}]})
         fixture.set_meta("cleanup_restart", restarted.code)
 `;
-  await recorder.start({
-    tracks: [{source, bindings: {recorder, scene}}],
+  await recorder.record({
+    tracks: [{source, bindings: {recorder: await recorder.client.scene.one({ name: 'PropertyRecorder' }), scene}}],
     phase: 'signal', source: scene, signal: 'measured', max_samples: 1,
   });
   await scene.call('emit_signal', 'measured');
@@ -470,12 +470,12 @@ test('removing the recorder ends capture and releases its evaluator', async t =>
 func evaluate(_bindings: Dictionary) -> int:
     return 9
 `;
-  await recorder.start({
+  await recorder.record({
     tracks: [{source}], phase: 'signal', source: scene, signal: 'measured',
   });
   await scene.call('emit_signal', 'measured');
 
-  const stopped = await (await game.root('Script')).evaluate({source: `extends RefCounted
+  const stopped = await game.script.evaluate({source: `extends RefCounted
 
 func evaluate(bindings: Dictionary) -> Dictionary:
     var recorder: Node = bindings.recorder
@@ -483,10 +483,10 @@ func evaluate(bindings: Dictionary) -> Dictionary:
     var stopped: Dictionary = recorder.status()
     recorder.free()
     return stopped
-`, bindings: {recorder}});
+`, bindings: {recorder: await game.scene.one({name: 'PropertyRecorder'})}});
 
   assert.equal(stopped.state, 'stopped');
   assert.equal(stopped.stop_reason, 'endpoint_removed');
   assert.equal(stopped.count, 1);
-  assert.equal(await game.findObject('PropertyRecorder'), null);
+  assert.equal(game.recorder, undefined);
 });

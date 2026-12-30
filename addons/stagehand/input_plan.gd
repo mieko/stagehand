@@ -44,6 +44,13 @@ static func event(params: Dictionary, down: bool, cursor: Vector2) -> Variant:
 			return Failure.new(Failure.INVALID_PARAMS, "Unknown key name")
 
 		event = InputEventKey.new()
+		if params.has("text"):
+			var text: Variant = params.text
+			if not text is String or text.length() != 1 or text.unicode_at(0) < 32:
+				return Failure.new(Failure.INVALID_PARAMS, "Expected a single printable character")
+
+			event.unicode = text.unicode_at(0)
+
 		if params.get("physical", false):
 			event.physical_keycode = code
 		else:
@@ -138,26 +145,19 @@ static func sequence(params: Dictionary, cursor: Vector2, manual: Dictionary) ->
 
 static func hold(params: Dictionary, cursor: Vector2, manual: Dictionary) -> Variant:
 	var holds: Variant = params.get("hold")
-	var limit: Variant = params.get("max_simulation_seconds")
-	var budget: Variant = params.get("max_wall_ms", 10000)
 	if not holds is Array or holds.is_empty() or holds.size() > 256:
 		return Failure.new(Failure.INVALID_PARAMS, "hold must contain 1..256 input descriptors")
 
-	if not (limit is float or limit is int) or not is_finite(limit) or limit <= 0:
-		return Failure.new(
-			Failure.INVALID_PARAMS,
-			"max_simulation_seconds must be positive and finite",
-		)
+	var response: Variant
+	if params.has("response"):
+		if not params.response is Dictionary:
+			return Failure.new(Failure.INVALID_PARAMS, "response must be a finite input sequence")
 
-	var response: Variant = params.get("response", { "ticks": 1 })
-	if not response is Dictionary:
-		return Failure.new(Failure.INVALID_PARAMS, "response must be a finite input sequence")
-
-	var response_params: Dictionary = response.duplicate()
-	response_params["max_wall_ms"] = budget
-	var compiled: Variant = sequence(response_params, cursor, manual)
-	if compiled is Failure:
-		return compiled
+		var response_params: Dictionary = params.response.duplicate()
+		response_params["max_wall_ms"] = params.get("max_wall_ms", 10000)
+		response = sequence(response_params, cursor, manual)
+		if response is Failure:
+			return response
 
 	var initial: Array = []
 	for input: Variant in holds:
@@ -176,12 +176,7 @@ static func hold(params: Dictionary, cursor: Vector2, manual: Dictionary) -> Var
 
 		initial.append(entry)
 
-	return {
-		"initial": initial,
-		"limit": float(limit),
-		"budget": budget,
-		"response": compiled if params.has("response") else null,
-	}
+	return { "initial": initial, "response": response }
 
 
 static func motion(params: Dictionary, cursor: Vector2) -> Variant:

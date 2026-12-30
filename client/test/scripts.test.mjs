@@ -7,11 +7,11 @@ let fixture, game, script;
 
 before(async () => {
   fixture = await launchFixture({
-    builtins: ['Script', 'Input', 'SceneTree', 'Object'],
+    enabled: ['script', 'input', 'conditions', 'scene', 'object.read', 'object.call', 'object.write', 'object.signals'],
     expectedErrors: [/Parse Error:/, /Trying to call an async function without/],
   });
-  game = await connect(fixture.url, {token: fixture.token});
-  script = await game.root('Script');
+  game = await connect(fixture.connectionUrl);
+  script = game.script;
 
   if (process.env.STAGEHAND_REQUIRE_NON_DOTNET === '1') {
     const source = `extends RefCounted
@@ -61,7 +61,7 @@ func _init() -> void:
 });
 
 test('both predicate helper forms use the common evaluator with live native bindings', async () => {
-  const tree = await game.root('SceneTree');
+  const tree = game.scene;
   const {scene} = await tree.invoke('current');
   const predicate = gdPredicate('fixture.heartbeat >= 0', {fixture: scene});
 
@@ -106,7 +106,7 @@ func evaluate(bindings):
 });
 
 test('an accidental coroutine does not become a remote function-state result', async () => {
-  const tree = await game.root('SceneTree');
+  const tree = game.scene;
   const {scene} = await tree.invoke('current');
   const source = `extends RefCounted
 
@@ -134,11 +134,11 @@ func evaluate(bindings: Dictionary) -> Variant:
 });
 
 test('generated evaluators work with strict consumer declaration warnings', async () => {
-  const strict = await launchFixture({builtins: ['Script'], strictDeclarations: true});
-  const connection = await connect(strict.url, {token: strict.token});
+  const strict = await launchFixture({enabled: ['script'], strictDeclarations: true});
+  const connection = await connect(strict.connectionUrl);
 
   try {
-    const endpoint = await connection.root('Script');
+    const endpoint = connection.script;
     const predicate = gdPredicate({value: 'höhe', matched: 'value > 1'}, {höhe: 2});
     const result = await endpoint.invoke('evaluate', predicate);
 
@@ -150,13 +150,13 @@ test('generated evaluators work with strict consumer declaration warnings', asyn
 });
 
 test('Input can be selected independently without enabling Script', async () => {
-  const ordinary = await launchFixture({builtins: ['Input']});
-  const connection = await connect(ordinary.url, {token: ordinary.token});
+  const ordinary = await launchFixture({enabled: ['input']});
+  const connection = await connect(ordinary.connectionUrl);
 
   try {
-    assert.equal(await connection.findObject('Script'), null);
+    assert.equal(connection.script, undefined);
 
-    const input = await connection.root('Input');
+    const input = connection.input;
 
     assert.ok(!(await input.describe()).operations.includes('hold_until'));
   } finally {

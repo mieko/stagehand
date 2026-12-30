@@ -17,8 +17,8 @@ before(
   async () => {
     fixture = await launchFixture();
     ({ url, token } = fixture);
-    client = await connect(url, { token });
-    objects = (await client.objects()).filter((object) => object.kind === 'probe');
+    client = await connect(fixture.connectionUrl);
+    objects = (await client.listServices()).filter((object) => object.contract === 'probe');
   },
   { timeout: 40_000 },
 );
@@ -29,7 +29,7 @@ after(async () => {
 });
 
 test('handshake describes the live instance and discovers registered objects', async () => {
-  assert.equal(client.session.protocol, 1);
+  assert.equal(client.session.protocol, 2);
   assert.match(client.session.instance, /^[a-f0-9]{32}$/);
   assert.equal(typeof client.session.engine.hash, 'string');
   assert.ok(client.session.clock.physics_tick >= 0);
@@ -49,74 +49,23 @@ test('handshake describes the live instance and discovers registered objects', a
   console.log('Runtime features:', features);
 });
 
-test('core roots advertise their API versions', async () => {
-  const registry = await client.root('Registry');
-  const roots = await registry.invoke('list');
-  const versions = {
-    Registry: '1.0.0',
-    Runtime: '2.0.0',
-    SceneTree: '2.0.0',
-    Object: '1.0.0',
-    Screen: '1.1.0',
-    Input: '1.1.0',
-    Script: '1.0.0',
-    PropertyRecorder: '1.0.0',
-  };
-
-  for (const [label, version] of Object.entries(versions)) {
-    assert.equal(roots.find((object) => object.label === label).version, version);
-    assert.equal(client.session.objects.find((object) => object.label === label).version, version);
-
-    const root = await client.root(label);
-
-    assert.equal((await root.describe()).version, version);
+test('session discovery matches live services, even without tools', async (t) => {
+  const isolated = await launchFixture({ enabled: [] });
+  const game = await connect(isolated.connectionUrl);
+  t.after(async () => { game.close(); await isolated.stop() });
+  assert.deepEqual(game.session.services.map(s => s.label), ['A', 'B']);
+  assert.deepEqual(game.session.services, await game.listServices());
+  assert.equal(game.input, undefined);
+  for (const service of client.session.services) {
+    assert.equal(service.version, '1');
+    assert.deepEqual(await client.serviceById(service.id).describe(), service);
   }
 });
 
-test('Registry lists current roots through ordinary object operations', async () => {
-  const registry = await client.root('Registry');
-  const descriptor = await registry.describe();
-
-  assert.equal(descriptor.kind, 'Registry');
-  assert.ok(descriptor.operations.includes('list'));
-  assert.ok(client.session.objects.some((object) => object.id === registry.id));
-
-  const roots = await registry.invoke('list');
-
-  assert.deepEqual(roots, await client.objects());
-  assert.deepEqual((await registry.observe()).value, roots);
-  assert.equal(roots.find((object) => object.label === 'Registry').id, registry.id);
-
-  await registry.call('unregister_object', registry.id);
-
-  assert.ok((await registry.invoke('list')).some((object) => object.id === registry.id));
-});
-
-test('Registry remains available with optional builtins disabled', async () => {
-  const isolated = await launchFixture({ builtins: [] });
-  const connection = await connect(isolated.url, { token: isolated.token });
-
-  try {
-    const registry = await connection.root('Registry');
-    const roots = await registry.invoke('list');
-
-    assert.deepEqual(roots.map((object) => object.label), ['Registry', 'A', 'B']);
-    assert.equal(await connection.findObject('Input'), null);
-    assert.equal(roots[0].version, '1.0.0');
-    assert.ok(roots
-      .filter((object) => object.kind === 'probe')
-      .every((object) => !Object.hasOwn(object, 'version')));
-  } finally {
-    connection.close();
-    await isolated.stop();
-  }
-});
-
-test('Registry reports optional game versions and follows live root lifetimes', async () => {
-  const registry = await client.root('Registry');
+test('service discovery reports game versions and follows lifetimes', async () => {
   const added = new Promise((resolve) => {
     const listener = (item) => {
-      if (item.method === 'objects.added' && item.params.label === 'C') {
+      if (item.method === 'services.added' && item.params.label === 'C') {
         client.off('notification', listener);
         resolve(item.params);
       }
@@ -124,24 +73,22 @@ test('Registry reports optional game versions and follows live root lifetimes', 
 
     client.on('notification', listener);
   });
-  const id = await client.object(objects[0].id).invoke('spawn', { version: 'preview-7' });
-  const root = client.object(id);
+  const id = await client.serviceById(objects[0].id).invoke('spawn', { version: 'preview-7' });
+  const root = client.serviceById(id);
 
   try {
     assert.equal((await added).version, 'preview-7');
     assert.equal((await root.describe()).version, 'preview-7');
 
-    const roots = await registry.invoke('list');
+    const roots = await client.listServices();
 
     assert.equal(roots.find((object) => object.id === id).version, 'preview-7');
-    assert.equal(roots.find((object) => object.label === 'Registry').id, registry.id);
-    assert.ok(!Object.hasOwn(roots.find((object) => object.label === 'A'), 'version'));
-    assert.deepEqual(roots, await client.objects());
+    assert.deepEqual(roots, await client.listServices());
 
-    const connection = await connect(url, { token });
+    const connection = await connect(fixture.connectionUrl);
 
     try {
-      assert.equal(connection.session.objects.find((object) => object.id === id).version, 'preview-7');
+      assert.equal(connection.session.services.find((object) => object.id === id).version, 'preview-7');
     } finally {
       connection.close();
     }
@@ -149,15 +96,15 @@ test('Registry reports optional game versions and follows live root lifetimes', 
     await root.invoke('remove');
   }
 
-  assert.ok(!(await registry.invoke('list')).some((object) => object.id === id));
+  assert.ok(!(await client.listServices()).some((object) => object.id === id));
 });
 
-test('findObject returns the first current label match or null', async () => {
-  const a = await client.findObject('A');
+test('service lookup requires an unambiguous live label', async () => {
+  const a = client.service('A');
 
   assert.equal(a.id, objects[0].id);
   assert.equal(await a.invoke('echo', { value: 'hello' }), 'hello');
-  assert.equal(await client.findObject('Missing'), null);
+  assert.equal(client.service('Missing'), undefined);
 
   const spawned = [];
 
@@ -165,16 +112,18 @@ test('findObject returns the first current label match or null', async () => {
     spawned.push(await a.invoke('spawn'));
     spawned.push(await a.invoke('spawn'));
 
-    assert.equal((await client.findObject('C')).id, spawned[0]);
-    await client.object(spawned[0]).invoke('remove');
+    assert.throws(() => client.service('C'), /Ambiguous/);
+    await client.serviceById(spawned[0]).invoke('remove');
     spawned.shift();
+    await client.listServices(); // remove queues deletion at frame end.
 
-    assert.equal((await client.findObject('C')).id, spawned[0]);
+    assert.equal(client.service('C').id, spawned[0]);
   } finally {
-    for (const id of spawned) await client.object(id).invoke('remove');
+    for (const id of spawned) await client.serviceById(id).invoke('remove');
   }
 
-  assert.equal(await client.findObject('C'), null);
+  await client.listServices();
+  assert.equal(client.service('C'), undefined);
 });
 
 test('the default listener is unavailable through a non-loopback interface', async (t) => {
@@ -184,11 +133,11 @@ test('the default listener is unavailable through a non-loopback interface', asy
     return;
   }
 
-  const remoteUrl = new URL(url);
+  const remoteUrl = new URL(fixture.connectionUrl);
   remoteUrl.hostname = interfaceAddress;
 
   await assert.rejects(
-    connect(remoteUrl.href, { token, timeoutMs: 1_000 }),
+    connect(remoteUrl.href, { timeoutMs: 1_000 }),
     /Cannot open Stagehand connection|Stagehand connection timed out/,
   );
 });
@@ -205,16 +154,16 @@ test('explicit interface and wildcard listeners accept remote-address clients wi
     let connection;
 
     try {
-      const remoteUrl = new URL(remote.url);
+      const remoteUrl = new URL(remote.connectionUrl);
       remoteUrl.hostname = interfaceAddress;
-      connection = await connect(remoteUrl.href, { token: remote.token });
-      const objects = await connection.objects();
-      const probe = connection.object(objects.find((object) => object.kind === 'probe').id);
+      connection = await connect(remoteUrl);
+      const objects = await connection.listServices();
+      const probe = connection.serviceById(objects.find((object) => object.contract === 'probe').id);
 
       assert.equal(await probe.invoke('increment', { amount: 2 }), 2);
       assert.equal((await probe.observe()).value.count, 2);
       await assert.rejects(
-        connect(remoteUrl.href, { token: 'wrong' }),
+        connect(remoteUrl.origin + '/#token=wrong'),
         (error) => error instanceof RpcError && error.code === -32001,
       );
     } finally {
@@ -225,8 +174,8 @@ test('explicit interface and wildcard listeners accept remote-address clients wi
 });
 
 test('routes concurrent calls and observations to B while A stays unchanged', async () => {
-  const a = client.object(objects[0].id),
-    b = client.object(objects[1].id);
+  const a = client.serviceById(objects[0].id),
+    b = client.serviceById(objects[1].id);
   const [count, state] = await Promise.all([b.invoke('increment', { amount: 7 }), a.observe()]);
 
   assert.equal(count, 7);
@@ -237,33 +186,44 @@ test('routes concurrent calls and observations to B while A stays unchanged', as
 test('live registration emits a discoverable independently addressed object', async () => {
   const added = new Promise((resolve) => {
     const listener = (item) => {
-      if (item.method === 'objects.added' && item.params.label === 'C') {
+      if (item.method === 'services.added' && item.params.label === 'C') {
         client.off('notification', listener);
         resolve(item.params);
       }
     };
     client.on('notification', listener);
   });
-  const handle = await client.object(objects[0].id).invoke('spawn');
+  const handle = await client.serviceById(objects[0].id).invoke('spawn');
 
   assert.equal((await added).id, handle);
 
-  const created = client.object(handle);
+  const created = client.serviceById(handle);
 
   assert.equal((await created.observe()).value.count, 0);
   assert.equal(await created.invoke('increment'), 1);
   await created.invoke('remove');
 });
 
+test('subscription IDs belong to one connection and cannot be replaced', async () => {
+  const params = { id: objects[1].id, event: 'changed', subscription: 'manual' };
+  const subscribe = (subscription) => client.request('events.subscribe', { ...params, subscription });
+  for (const invalid of ['', 1, 'λ'.repeat(33)]) {
+    await assert.rejects(subscribe(invalid), { code: -32602 });
+  }
+  assert.equal(await subscribe('manual'), true);
+  await assert.rejects(subscribe('manual'), { code: -32602 });
+  assert.equal(await client.request('events.unsubscribe', { subscription: 'manual' }), true);
+});
+
 test('subscription is ready before an immediately emitting operation runs', async () => {
-  const b = client.object(objects[1].id);
+  const b = client.serviceById(objects[1].id);
   const events = [];
   const unsubscribe = await b.subscribe('changed', (event) => events.push(event));
   const result = await b.invoke('increment', { amount: 3 });
 
   assert.equal(result, 10);
   assert.equal(events.length, 1);
-  assert.equal(events[0].object, b.id);
+  assert.equal(events[0].id, b.id);
   assert.equal(events[0].value, 10);
   await unsubscribe();
   await b.invoke('increment');
@@ -273,21 +233,21 @@ test('subscription is ready before an immediately emitting operation runs', asyn
 
 test('errors are structured; unauthorized clients cannot observe or invoke', async () => {
   await assert.rejects(
-    connect(url, { token: 'wrong' }),
+    connect(url + '/#token=wrong'),
     (error) => error instanceof RpcError && error.code === -32001,
   );
   await assert.rejects(client.request('unknown'), { code: -32601 });
   await assert.rejects(
-    client.request('object.call', { object: objects[0].id, method: 'increment', params: [] }),
+    client.request('service.invoke', { id: objects[0].id, operation: 'increment', params: [] }),
     { code: -32602 },
   );
-  await assert.rejects(client.object('expired').observe(), { code: -32004 });
+  await assert.rejects(client.request('service.observe', {id: 'expired'}), { code: -32004 });
 });
 
 test('object removal invalidates handles and emits its identity', async () => {
   const removed = new Promise((resolve) => {
     const listener = (item) => {
-      if (item.method === 'objects.removed' && item.params.object === objects[1].id) {
+      if (item.method === 'references.retired' && item.params.id === objects[1].id) {
         client.off('notification', listener);
         resolve(item.params);
       }
@@ -295,26 +255,27 @@ test('object removal invalidates handles and emits its identity', async () => {
     client.on('notification', listener);
   });
 
-  assert.equal(await client.object(objects[1].id).invoke('remove'), true);
-  assert.equal((await removed).object, objects[1].id);
-  await assert.rejects(client.object(objects[1].id).observe(), { code: -32004 });
+  const old = client.service('B');
+  assert.equal(await old.invoke('remove'), true);
+  assert.equal((await removed).id, objects[1].id);
+  await assert.rejects(old.observe(), { code: -32004 });
 
-  assert.equal((await client.objects()).filter((object) => object.kind === 'probe').length, 1);
+  assert.equal((await client.listServices()).filter((object) => object.contract === 'probe').length, 1);
 });
 
 test('a fresh connection observes current state without replaying mutations', async () => {
-  const next = await connect(url, { token });
+  const next = await connect(fixture.connectionUrl);
 
   try {
     assert.equal(next.session.instance, client.session.instance);
-    assert.equal((await next.object(objects[0].id).observe()).value.count, 0);
+    assert.equal((await next.serviceById(objects[0].id).observe()).value.count, 0);
   } finally {
     next.close();
   }
 });
 
 test('scene queries return live object handles with production reflection', async () => {
-  const tree = await client.root('SceneTree');
+  const tree = client.scene;
   const current = await tree.invoke('current');
 
   assert.equal(await current.scene.get('name'), 'Fixture');
@@ -337,14 +298,14 @@ test('scene queries return live object handles with production reflection', asyn
   await a.set('count', -1);
 
   try {
-    await assert.rejects(a.observe(), { code: -32040 });
+    await assert.rejects(client.service('A').observe(), { code: -32040 });
   } finally {
     await a.set('count', 22);
   }
 });
 
 test('viewport dimensions use native vectors; headless capture is explicitly unavailable', async () => {
-  const screen = await client.root('Screen');
+  const screen = client.screen;
   const viewports = await screen.invoke('viewports');
   const viewport = viewports.find((entry) => entry.path.endsWith('/TestViewport')).viewport;
   const dimensions = await screen.invoke('dimensions', { viewport });
@@ -356,7 +317,7 @@ test('viewport dimensions use native vectors; headless capture is explicitly una
   else {
     const capture = await screen.capture({ viewport });
     const info = await client
-      .object(objects[0].id)
+      .serviceById(objects[0].id)
       .invoke('image_info', { base64: capture.image.toString('base64') });
 
     assert.equal(info.error, 0);
@@ -370,13 +331,13 @@ test('viewport dimensions use native vectors; headless capture is explicitly una
 });
 
 test('unsubscribe detaches local delivery before a delayed or rejected host acknowledgment', async () => {
-  const a = client.object(objects[0].id),
+  const a = client.serviceById(objects[0].id),
     received = [];
   const unsubscribe = await a.subscribe('native_changed', (event) => received.push(event.value));
   const request = client.request.bind(client);
   let rejectAck, params;
   client.request = (method, value) => {
-    if (method === 'object.unsubscribe') {
+    if (method === 'events.unsubscribe') {
       params = value;
 
       return new Promise((_, reject) => {
@@ -403,12 +364,12 @@ test('unsubscribe detaches local delivery before a delayed or rejected host ackn
     rejectAck?.(new Error('Test cleanup'));
     await cancelling.catch(() => {});
     client.request = request;
-    if (params) await request('object.unsubscribe', params);
+    if (params) await request('events.unsubscribe', params);
   }
 });
 
 test('native script signals are ready immediately and cleanly unsubscribe', async () => {
-  const a = client.object(objects[0].id);
+  const a = client.serviceById(objects[0].id);
   const received = [];
   const unsubscribe = await a.subscribe('native_changed', (event) => received.push(event.value));
   await a.invoke('emit_native', { value: 42 });
@@ -421,7 +382,7 @@ test('native script signals are ready immediately and cleanly unsubscribe', asyn
 });
 
 test('native signals preserve empty and arbitrary argument lists without mixing subscriptions', async () => {
-  const a = client.object(objects[0].id);
+  const a = await client.scene.one({ name: 'A' });
   const empty = [];
   const payloads = [];
   const values = [null, 'two', [3], { four: 4 }, false];
@@ -450,7 +411,7 @@ test('native signals preserve empty and arbitrary argument lists without mixing 
 });
 
 test('Variant values preserve precision, native values, dictionaries, and live references', async () => {
-  const a = client.object(objects[0].id);
+  const a = client.serviceById(objects[0].id);
   const values = [
     9223372036854775807n,
     Infinity,
@@ -492,11 +453,11 @@ test('Variant values preserve precision, native values, dictionaries, and live r
 });
 
 async function fixtureScene() {
-  return (await (await client.root('SceneTree')).invoke('current')).scene;
+  return (await client.scene.invoke('current')).scene;
 }
 
 test('standalone action press survives its response and a separate release', async () => {
-  const input = await client.root('Input'),
+  const input = client.input,
     scene = await fixtureScene();
   const actions = await input.invoke('actions');
 
@@ -516,7 +477,7 @@ test('standalone action press survives its response and a separate release', asy
 });
 
 test('local sequence applies exactly the requested hold ticks and reports terminal outcome', async () => {
-  const input = await client.root('Input'),
+  const input = client.input,
     scene = await fixtureScene();
   const before = await scene.get('input_ticks');
   const action = await input.startSequence({
@@ -538,7 +499,7 @@ test('local sequence applies exactly the requested hold ticks and reports termin
 });
 
 test('sequence boundary order, overlapping actions, and standalone hold ownership', async () => {
-  const input = await client.root('Input'),
+  const input = client.input,
     scene = await fixtureScene();
   await input.invoke('press', { action: 'jump' });
   await assert.rejects(
@@ -567,18 +528,18 @@ test('sequence boundary order, overlapping actions, and standalone hold ownershi
 });
 
 test('cancellation releases held input; a second writer cannot interleave', async () => {
-  const input = await client.root('Input'),
+  const input = client.input,
     scene = await fixtureScene();
   const action = await input.startSequence({
     ticks: 300,
     events: [{ at_tick: 0, pressed: true, input: { action: 'move_forward' } }],
   });
-  const other = await connect(url, { token });
+  const other = await connect(fixture.connectionUrl);
 
   try {
-    const otherInput = await other.root('Input');
+    const otherInput = other.input;
     await assert.rejects(otherInput.invoke('press', { action: 'jump' }), { code: -32030 });
-    await assert.rejects(otherInput.invoke('cancel', { action: action.action }), { code: -32030 });
+    await assert.rejects(otherInput.invoke('cancel', { action: action.id }), { code: -32030 });
 
     const result = await action.cancel();
 
@@ -595,8 +556,8 @@ test('cancellation releases held input; a second writer cannot interleave', asyn
 });
 
 test('disconnect releases standalone holds and cancels a scheduled hold', async () => {
-  const other = await connect(url, { token });
-  const input = await other.root('Input'),
+  const other = await connect(fixture.connectionUrl);
+  const input = other.input,
     scene = await fixtureScene();
   await input.invoke('press', { action: 'jump' });
 
@@ -616,10 +577,10 @@ test('disconnect releases standalone holds and cancels a scheduled hold', async 
 
   assert.equal(await scene.get('forward_held'), false);
 
-  const mainInput = await client.root('Input');
+  const mainInput = client.input;
 
   assert.equal(
-    (await mainInput.invoke('status', { action: action.action })).reason,
+    (await mainInput.invoke('status', { action: action.id })).reason,
     'connection_closed',
   );
   await mainInput.invoke('press', { action: 'jump' });
@@ -629,7 +590,7 @@ test('disconnect releases standalone holds and cancels a scheduled hold', async 
 test('wall budget and cleanup remain responsive while the scene is paused', async () => {
   const scene = await fixtureScene(),
     tree = await scene.call('get_tree');
-  const input = await client.root('Input');
+  const input = client.input;
   await tree.set('paused', true);
 
   try {
@@ -649,7 +610,7 @@ test('wall budget and cleanup remain responsive while the scene is paused', asyn
 });
 
 test('synthetic motion reaches actual input consumers with screen-relative fields', async () => {
-  const input = await client.root('Input'),
+  const input = client.input,
     scene = await fixtureScene();
   const relative = new GodotValue({ type: 'Vector2', args: [12, -3] });
   const position = new GodotValue({ type: 'Vector2', args: [73, 81] });
@@ -675,7 +636,7 @@ test('synthetic motion reaches actual input consumers with screen-relative field
 });
 
 test('mouse buttons reach GUI input and release polled button state', async () => {
-  const input = await client.root('Input'),
+  const input = client.input,
     scene = await fixtureScene();
   const before = await scene.get('clicks');
   await input.invoke('press', {
@@ -692,7 +653,7 @@ test('mouse buttons reach GUI input and release polled button state', async () =
 
 for (const operation of ['move_mouse', 'scroll']) {
   test(`${operation} exposes its cursor before reentrant button release`, async () => {
-    const input = await client.root('Input');
+    const input = client.input;
     const scene = await fixtureScene();
     const origin = new GodotValue({type: 'Vector2', args: [20, 20]});
     const position = new GodotValue({type: 'Vector2', args: [160, 160]});
@@ -715,20 +676,20 @@ for (const operation of ['move_mouse', 'scroll']) {
 }
 
 test('scroll pulses reach a native ScrollContainer, preserve holds and obey Input ownership', async () => {
-  const input = await client.root('Input'),
+  const input = client.input,
     scene = await fixtureScene();
   const scroll = (
-    await (await client.root('SceneTree')).invoke('query', { name: 'ScrollTarget' })
+    await client.scene.invoke('query', { name: 'ScrollTarget' })
   ).nodes[0].node;
   const position = new GodotValue({ type: 'Vector2', args: [280, 120] });
   await scroll.set('scroll_vertical', 0);
   await input.invoke('press', { key: 'W', physical: true });
 
-  const other = await connect(url, { token });
+  const other = await connect(fixture.connectionUrl);
 
   try {
     await assert.rejects(
-      (await other.root('Input')).invoke('scroll', { vertical: 1, position }),
+      other.input.invoke('scroll', { vertical: 1, position }),
       { code: -32030 },
     );
 
@@ -770,7 +731,7 @@ test('scroll pulses reach a native ScrollContainer, preserve holds and obey Inpu
 });
 
 test('one mouse-move request interpolates locally over wall time and completes at its destination', async () => {
-  const input = await client.root('Input'),
+  const input = client.input,
     scene = await fixtureScene();
   await scene.set('motion_samples', []);
 
@@ -812,7 +773,7 @@ test('one mouse-move request interpolates locally over wall time and completes a
 });
 
 test('mouse movement shares ownership and cancellation; paused UI movement still runs', async () => {
-  const input = await client.root('Input'),
+  const input = client.input,
     scene = await fixtureScene();
   const tree = await scene.call('get_tree');
   const position = new GodotValue({ type: 'Vector2', args: [30, 25] });
@@ -846,13 +807,13 @@ test(
   'release capture contains the visible effect of real input',
   { skip: !graphical },
   async () => {
-    const screen = await client.root('Screen');
+    const screen = client.screen;
     const viewport = (await screen.invoke('viewports')).find((entry) =>
       entry.path.endsWith('/TestViewport'),
     ).viewport;
     const capture = await screen.capture({ viewport });
     const info = await client
-      .object(objects[0].id)
+      .serviceById(objects[0].id)
       .invoke('image_info', { base64: capture.image.toString('base64') });
 
     assert.equal(info.error, 0);
@@ -866,8 +827,8 @@ test(
 test('a native capture larger than one RPC message returns the full PNG', {
   skip: !graphical, timeout: 30_000,
 }, async () => {
-  const screen = await client.root('Screen');
-  const viewport = await client.object(objects[0].id).invoke('noisy_viewport');
+  const screen = client.screen;
+  const viewport = await client.serviceById(objects[0].id).invoke('noisy_viewport');
   try {
     const capture = await screen.capture({ viewport });
     assert.equal(capture.width, 2048);
@@ -875,7 +836,7 @@ test('a native capture larger than one RPC message returns the full PNG', {
     assert.ok(capture.image.toString('base64').length > 8 * 1024 * 1024);
     assert.equal(capture.image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
     assert.equal(capture.image.subarray(-12).toString('hex'), '0000000049454e44ae426082');
-    assert.ok((await client.objects()).some(object => object.label === 'Screen'));
+    assert.ok((await client.listServices()).some(object => object.label === 'screen'));
   } finally {
     await viewport.call('queue_free');
   }
@@ -897,13 +858,20 @@ test('wire validation distinguishes malformed requests, notifications, and batch
     assert.equal((await exchange('{}\0')).error.code, -32700);
     assert.equal((await exchange(1)).error.code, -32600);
     assert.equal(
-      (await exchange({ jsonrpc: '2.0', id: 'unauth', method: 'objects.list' })).error.code,
+      (await exchange({ jsonrpc: '2.0', id: 'unauth', method: 'services.list' })).error.code,
       -32001,
     );
 
+    for (const protocol of [undefined, 1, 3]) {
+      const mismatch = await exchange({
+        jsonrpc: '2.0', id: 'version', method: 'session.hello', params: { protocol, token },
+      });
+      assert.equal(mismatch.error.code, -32002);
+    }
+
     const responses = await exchange([
-      { jsonrpc: '2.0', id: 'hello', method: 'session.hello', params: { token } },
-      { jsonrpc: '2.0', id: 'list', method: 'objects.list' },
+      { jsonrpc: '2.0', id: 'hello', method: 'session.hello', params: { protocol: 2, token } },
+      { jsonrpc: '2.0', id: 'list', method: 'services.list' },
       { jsonrpc: '2.0', method: 'unknown_notification' },
     ]);
 
@@ -912,11 +880,11 @@ test('wire validation distinguishes malformed requests, notifications, and batch
       ['hello', 'list'],
     );
     assert.equal(
-      (await exchange([[{ jsonrpc: '2.0', id: 1, method: 'objects.list' }]]))[0].error.code,
+      (await exchange([[{ jsonrpc: '2.0', id: 1, method: 'services.list' }]]))[0].error.code,
       -32600,
     );
     assert.equal(
-      (await exchange({ jsonrpc: '2.0', id: {}, method: 'objects.list' })).error.code,
+      (await exchange({ jsonrpc: '2.0', id: {}, method: 'services.list' })).error.code,
       -32600,
     );
   } finally {
@@ -925,30 +893,30 @@ test('wire validation distinguishes malformed requests, notifications, and batch
 });
 
 test(
-  'builtins are optional; removing Input releases held state without disabling fixture objects',
+  'tools are optional; removing Input releases held state without disabling fixture objects',
   { timeout: 40_000 },
   async () => {
-    const isolated = await launchFixture({ builtins: ['Input', 'Object', 'SceneTree'] });
-    const connection = await connect(isolated.url, { token: isolated.token });
+    const isolated = await launchFixture({ enabled: ['input', 'object.read', 'object.call', 'scene'] });
+    const connection = await connect(isolated.connectionUrl);
 
     try {
-      await assert.rejects(connection.root('Screen'), /unavailable/);
+      assert.equal(connection.screen, undefined);
 
-      const probe = connection.object(
-        (await connection.objects()).find((object) => object.label === 'A').id,
+      const probe = connection.serviceById(
+        (await connection.listServices()).find((object) => object.label === 'A').id,
       );
 
       assert.equal(await probe.invoke('increment'), 1);
 
-      const input = await connection.root('Input');
+      const input = connection.input;
       const action = await input.startSequence({
         ticks: 300,
         events: [{ at_tick: 0, pressed: true, input: { action: 'move_forward' } }],
       });
-      await input.call('queue_free');
+      await (await connection.scene.one({name: 'InputEndpoint'})).call('queue_free');
       await assert.rejects(action.finished, /endpoint was removed/);
 
-      const scene = (await (await connection.root('SceneTree')).invoke('current')).scene;
+      const scene = (await connection.scene.invoke('current')).scene;
       await new Promise((resolve) => setTimeout(resolve, 30));
 
       assert.equal(await scene.get('forward_held'), false);
@@ -961,7 +929,7 @@ test(
 );
 
 test('qualification records loopback RPC and bounded-action timing without transport benchmarks', async () => {
-  const a = client.object(objects[0].id),
+  const a = client.serviceById(objects[0].id),
     samples = [];
   for (let i = 0; i < 10; i++) {
     const start = performance.now();
@@ -986,7 +954,7 @@ test('the standalone JS example observes, executes locally, and checks fixture m
     process.execPath,
     [fileURLToPath(new URL('../examples.mjs', import.meta.url))],
     {
-      env: { ...process.env, STAGEHAND_URL: url, STAGEHAND_TOKEN: token },
+      env: { ...process.env, STAGEHAND_URL: fixture.connectionUrl },
       encoding: 'utf8',
       timeout: 10_000,
     },
@@ -997,11 +965,11 @@ test('the standalone JS example observes, executes locally, and checks fixture m
 });
 
 test('removing the bridge cleans held inputs and ordinary fixture physics continues', async () => {
-  const input = await client.root('Input');
+  const input = client.input;
   await input.invoke('press', { action: 'move_forward' });
 
   const closed = once(client, 'close');
-  await client.object(objects[0].id).invoke('retire');
+  await client.serviceById(objects[0].id).invoke('retire');
   await closed;
   await new Promise((resolve) => setTimeout(resolve, 160));
 

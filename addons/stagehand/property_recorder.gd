@@ -6,7 +6,6 @@ const Buffer = preload("property_recording_buffer.gd")
 const Reader = preload("property_reader.gd")
 const Codec = preload("values.gd")
 const Failure = preload("failure.gd")
-const ScriptEndpoint = preload("script.gd")
 
 enum State {
 	EMPTY,
@@ -54,7 +53,7 @@ const PAGE_SIZE := 32
 
 var _bridge: Node
 var _codec: Codec
-var _handle := ""
+var _service: RefCounted
 var _tracks: Array[Dictionary] = []
 var _buffer: Buffer
 var _every_n := 1
@@ -71,7 +70,8 @@ var _started_usec := 0
 var _stopped_usec := 0
 var _stop_reason: StopReason = StopReason.NONE
 var _error: Dictionary = { }
-var _scripts: ScriptEndpoint
+var _scripts: RefCounted
+var _methods: GDScript
 var _admitting := false
 var _closing := false
 
@@ -84,20 +84,25 @@ func _ready() -> void:
 	set_physics_process(false)
 
 
-func install(bridge: Node, scripts: ScriptEndpoint = null) -> void:
+func install(bridge: Node, scripts: RefCounted, methods: GDScript) -> void:
 	_bridge = bridge
 	_scripts = scripts
+	_methods = methods
 	_codec = Codec.new(bridge)
-	_handle = bridge.register_object(
+	_service = bridge.provide_tool(
+		"recorder",
 		self,
-		"PropertyRecorder",
-		"PropertyRecorder",
-		{ "start": start, "stop": stop, "read": read, "discard": discard, "inspect": inspect },
-		status,
-		["stopped"],
-		{ },
-		true,
-		"1.0.0",
+		{
+			"operations": {
+				"record": start,
+				"stop": stop,
+				"read": read,
+				"discard": discard,
+				"inspect": inspect,
+			},
+			"observe": status,
+			"events": ["stopped"],
+		},
 	)
 
 
@@ -181,7 +186,7 @@ func _prepare_track(spec: Variant, index: int) -> Variant:
 	if not spec is Dictionary:
 		return _bridge.fail(Failure.INVALID_PARAMS, "Expected a reading specification")
 
-	var reader := Reader.new(_bridge, _scripts)
+	var reader := Reader.new(_bridge, _scripts, _methods)
 	var value: Variant = reader.bind(spec)
 	if value is Failure:
 		reader.close()
@@ -202,7 +207,7 @@ func _prepare_track(spec: Variant, index: int) -> Variant:
 
 
 func inspect(params: Dictionary) -> Variant:
-	var reader := Reader.new(_bridge, _scripts)
+	var reader := Reader.new(_bridge, _scripts, _methods)
 	var value: Variant = reader.bind(params)
 	reader.close()
 	if value is Failure:
@@ -253,10 +258,7 @@ func _prepare_timing(params: Dictionary) -> Variant:
 func _signal_source(params: Dictionary) -> Variant:
 	var source: Variant = params.get("source")
 	var signal_name: Variant = params.get("signal")
-	if (
-		not source is Object or not is_instance_valid(source)
-		or not (signal_name is String or signal_name is StringName)
-	):
+	if (not _bridge.is_native(source) or not (signal_name is String or signal_name is StringName)):
 		return _bridge.fail(
 			Failure.INVALID_PARAMS,
 			"Signal sampling needs a live source and signal name",
@@ -440,7 +442,7 @@ func _finish(reason: StopReason) -> void:
 
 	var stopped := status()
 	_closing = false
-	_bridge.publish(_handle, "stopped", stopped)
+	_service.publish("stopped", stopped)
 
 
 func _close_tracks(tracks: Array) -> void:

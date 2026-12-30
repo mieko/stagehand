@@ -1,12 +1,6 @@
-import { connect as connectStagehand, forwardMethods } from './addons/stagehand/client.mjs';
-export * from './addons/stagehand/client.mjs';
+import { defineGame } from 'godot-stagehand';
+export * from 'godot-stagehand';
 
-export function connect(address, options = {}) {
-  return connectStagehand(address, {
-    ...options,
-    wrappers: {
-      Fixture: forwardMethods(['echo']),
-      ...options.wrappers,
-    },
-  });
-}
+export const connect = defineGame({
+  services: { fixture: { contract: 'Fixture', version: '1' } },
+});

@@ -7,8 +7,8 @@ func _ready() -> void:
 	var bridge := Bridge.new()
 	bridge.name = &"Stagehand"
 	add_child(bridge)
-	var names := OS.get_environment("STAGEHAND_BUILTINS")
-	var error: Error = bridge.enable_builtins(names.split(",") if not names.is_empty() else [])
+	var names := OS.get_environment("STAGEHAND_FEATURES")
+	var error: Error = bridge.enable(names.split(",") if not names.is_empty() else [])
 	if error == OK:
 		error = bridge.start(OS.get_environment("STAGEHAND_TOKEN"), 0)
 

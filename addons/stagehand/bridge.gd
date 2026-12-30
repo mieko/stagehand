@@ -4,18 +4,16 @@ extends Node
 signal connection_closed(peer: WebSocket)
 
 const Values = preload("values.gd")
+const Operation = preload("operation.gd")
 const Failure = preload("failure.gd")
-const Builtins = preload("builtins.gd")
-const Compatibility = preload("compatibility.gd")
+const Features = preload("features.gd")
 const Listener = preload("listener.gd")
 const Http = preload("http.gd")
 const WebSocket = preload("websocket.gd")
 
-const PROTOCOL_VERSION := 1
+const PROTOCOL_VERSION := 2
 const MAX_PEERS := 8
 const AUTH_TIMEOUT_MS := 5000
-const CLIENT_PATH := "res://addons/stagehand/client.mjs"
-const API_PATH := "res://addons/stagehand/api.md"
 
 ## Display name for HTTP discovery. Set before calling start().
 var app_name := ""
@@ -27,38 +25,25 @@ var _assets: Dictionary = { }
 var _http: Http
 var _rpc := JSONRPC.new()
 var _peers: Dictionary = { }
+var _native: Dictionary = { }
 var _objects: Dictionary = { }
 var _next_object := 0
-var _next_subscription := 0
 var _token := ""
 var _instance := ""
 var _values: Values
-var _builtins: Builtins
-var _builtin_names: Array[String] = []
+var _features: Features
+var _selected: Array[String] = []
 var _request_peer: WebSocket
 var _scene_id := 0
 var _world_generation := 0
-var _registry_handle := ""
 
 
 func _init() -> void:
-	Compatibility.new().apply(self)
+	Features.Catalog.configure(self)
 	_values = Values.new(self)
 	_instance = Crypto.new().generate_random_bytes(16).hex_encode()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process(false)
-
-	_registry_handle = register_object(
-		self,
-		"Registry",
-		"Registry",
-		{ "list": _list_objects },
-		_list_objects,
-		[],
-		{ },
-		true,
-		"1.0.0",
-	)
 
 
 func start(token: String, port: int = 0, bind_address: String = "127.0.0.1") -> Error:
@@ -95,16 +80,34 @@ func get_port() -> int:
 ## Publish the bundled assets. Mod packs can supply their own resource paths.
 func serve_client(
 	game_doc_path: String = "",
-	client_path: String = CLIENT_PATH,
-	api_path: String = API_PATH,
+	client_path: String = "",
+	api_path: String = "",
+	types_path: String = "",
+	stagehand_types_path: String = "",
 ) -> Error:
 	if _server.is_listening():
 		return ERR_ALREADY_IN_USE
+
+	var module: GDScript = Http
+	var directory := module.resource_path.get_base_dir()
+	if client_path.is_empty():
+		client_path = directory.path_join("client.mjs")
+		if types_path.is_empty() and FileAccess.file_exists(directory.path_join("client.d.mts")):
+			types_path = directory.path_join("client.d.mts")
+
+	if api_path.is_empty():
+		api_path = directory.path_join("api.md")
 
 	var files := {
 		"/client.mjs": [client_path, "text/javascript; charset=utf-8"],
 		"/api.md": [api_path, Http.MARKDOWN_MIME],
 	}
+	if not types_path.is_empty():
+		files["/client.d.mts"] = [types_path, "text/plain; charset=utf-8"]
+
+	if not stagehand_types_path.is_empty():
+		files["/stagehand.d.mts"] = [stagehand_types_path, "text/plain; charset=utf-8"]
+
 	if not game_doc_path.is_empty():
 		files["/game.md"] = [game_doc_path, Http.MARKDOWN_MIME]
 
@@ -128,29 +131,42 @@ func serve_client(
 	return OK
 
 
-func enable_builtins(names: PackedStringArray = Builtins.NAMES) -> Error:
-	if _builtins != null:
+func enable(names: PackedStringArray, predicates: Dictionary = { }) -> Error:
+	if _features != null:
 		return ERR_ALREADY_IN_USE
 
-	for name: String in names:
-		if name not in Builtins.NAMES:
+	if not predicates.is_empty() and "conditions" not in names:
+		return ERR_INVALID_PARAMETER
+
+	if "record.methods" in names and "record.properties" not in names:
+		return ERR_INVALID_PARAMETER
+
+	for key: Variant in predicates:
+		if (
+			not key is String or key.is_empty()
+			or not predicates[key] is Callable or not predicates[key].is_valid()
+		):
 			return ERR_INVALID_PARAMETER
 
-	for name: String in Builtins.NAMES:
-		if name in names:
-			_builtin_names.append(name)
+	for name: String in names:
+		if name not in Features.AVAILABLE:
+			return ERR_INVALID_PARAMETER
 
-	_builtins = Builtins.new(self)
-	_builtins.install(PackedStringArray(_builtin_names))
+	for name: String in Features.AVAILABLE:
+		if name in names:
+			_selected.append(name)
+
+	_features = Features.new()
+	_features.install(self, PackedStringArray(_selected), predicates)
 
 	return OK
 
 
-func builtin_configuration() -> Dictionary:
+func configuration() -> Dictionary:
 	return {
-		"configured": _builtins != null,
-		"available": Builtins.NAMES.duplicate(),
-		"selected": _builtin_names.duplicate(),
+		"configured": _features != null,
+		"available": Features.AVAILABLE.keys(),
+		"selected": _selected.duplicate(),
 	}
 
 
@@ -175,30 +191,74 @@ func _exit_tree() -> void:
 	_rpc.free()
 
 
-## Operation callbacks receive one Dictionary and return a value or Failure.
-func register_object(
-	target: Object,
-	label: String,
-	kind: String,
-	operations: Dictionary = { },
-	observer: Callable = Callable(),
-	events: PackedStringArray = [],
-	operation_info: Dictionary = { },
-	discoverable: bool = true,
-	version: String = "",
-) -> String:
+## A published interface is a value distinct from its owner, even on the same node.
+class Service extends RefCounted:
+	var bridge: Node
+	var id: String
+
+
+	func publish(event: String, value: Variant, at: Dictionary = { }) -> void:
+		bridge.publish_event(id, event, value, at)
+
+
+	func retire() -> void:
+		bridge.retire_reference(id)
+
+
+static func handler(callback: Callable) -> Operation.Handler:
+	var adapter := Operation.Handler.new()
+	adapter.callback = callback
+	return adapter
+
+
+func expose(label: String, owner: Object, definition: Dictionary) -> Service:
+	return _register(owner, label, definition, false)
+
+
+func provide_tool(name: String, owner: Object, definition: Dictionary) -> Service:
+	return _register(owner, name, definition, true)
+
+
+func _register(target: Object, label: String, definition: Dictionary, tool: bool) -> Service:
+	var operations: Dictionary = { }
+	var info: Dictionary = definition.get("operation_info", { }).duplicate(true)
+	var declared: Dictionary = definition.get("operations", { })
+	for key: String in declared:
+		if tool:
+			operations[key] = declared[key]
+			continue
+
+		var operation := Operation.new()
+		var details: Dictionary = info.get(key, { })
+		var error := operation.prepare(declared[key], details)
+		if not error.is_empty():
+			push_error("Stagehand %s.%s: %s" % [label, key, error])
+			return null
+
+		if not details.is_empty():
+			info[key] = details
+		operations[key] = operation
+
+	var service := Service.new()
+	service.bridge = self
 	_next_object += 1
 	var handle := "%s:%d" % [_instance, _next_object]
+	service.id = handle
+
+	var discoverable: bool = definition.get("listed", true)
 	_objects[handle] = {
 		"target": weakref(target),
+		"service": service,
 		"label": label,
-		"kind": kind,
+		"contract": definition.get("contract", label),
+		"tool": tool,
 		"operations": operations,
-		"observer": observer,
-		"events": events,
+		"observer": definition.get("observe", Callable()),
+		"events": PackedStringArray(definition.get("events", [])),
+		"conditions": definition.get("conditions", { }),
 		"discoverable": discoverable,
-		"operation_info": operation_info,
-		"version": version,
+		"operation_info": info,
+		"version": definition.get("version", "1"),
 		"native_signals": { },
 	}
 
@@ -206,9 +266,9 @@ func register_object(
 		target.tree_exiting.connect(_unregister_target.bind(target), CONNECT_ONE_SHOT)
 
 	if discoverable:
-		_broadcast("objects.added", _describe(handle))
+		_broadcast("services.added", _describe(handle))
 
-	return handle
+	return service
 
 
 func fail(code: int, message: String) -> Failure:
@@ -225,23 +285,49 @@ func request_peer() -> WebSocket:
 	return _request_peer
 
 
+func encode_reference(target: Object, peer: Object) -> Variant:
+	if target is Service:
+		if target.bridge != self or not _objects.has(target.id):
+			return fail(Failure.UNKNOWN_HANDLE, "Expired service")
+
+		if peer != null and not _objects[target.id].discoverable:
+			_peers[peer].unlisted[target.id] = true
+
+		return { "$ref": target.id, "$service": _describe(target.id) }
+
+	return { "$ref": reference(target) }
+
+
+func service_condition(service: Variant, key: Variant) -> Callable:
+	if not service is Service or service.bridge != self or not _objects.has(service.id):
+		return Callable()
+
+	return _objects[service.id].conditions.get(key, Callable())
+
+
+func is_native(value: Variant) -> bool:
+	return value is Object and is_instance_valid(value) and not value is Service
+
+
 func reference(target: Object) -> String:
-	var fallback := ""
-	for handle: String in _objects:
-		if _objects[handle].target.get_ref() == target:
-			if _objects[handle].discoverable:
-				return handle
+	var id := target.get_instance_id()
+	if _native.has(id):
+		return _native[id]
 
-			fallback = handle
+	_next_object += 1
+	var handle := "%s:%d" % [_instance, _next_object]
+	_native[id] = handle
+	_objects[handle] = {
+		"target": weakref(target),
+		"native_id": id,
+		"service": null,
+		"discoverable": false,
+		"native_signals": { },
+	}
+	if target is Node and not target.tree_exiting.is_connected(_unregister_target):
+		target.tree_exiting.connect(_unregister_target.bind(target), CONNECT_ONE_SHOT)
 
-	if not fallback.is_empty():
-		return fallback
-
-	return register_object(target, target.get_class(), "object", { }, Callable(), [], { }, false)
-
-
-func reference_type(handle: String) -> String:
-	return _objects[handle].kind
+	return handle
 
 
 func resolve_object(handle: Variant) -> Variant:
@@ -250,35 +336,38 @@ func resolve_object(handle: Variant) -> Variant:
 
 	var target: Object = _objects[handle].target.get_ref()
 
-	return (
-		target
-		if is_instance_valid(target)
-		else fail(Failure.UNKNOWN_HANDLE, "Unknown or expired object")
-	)
+	if not is_instance_valid(target):
+		return fail(Failure.UNKNOWN_HANDLE, "Unknown or expired object")
+
+	return _objects[handle].service if _objects[handle].service else target
 
 
-func unregister_object(handle: String) -> void:
-	if handle == _registry_handle:
+func retire_reference(handle: String) -> void:
+	if not _objects.has(handle):
 		return
 
-	if _objects.has(handle):
-		_disconnect_signals(_objects[handle])
-
-	if not _objects.erase(handle):
-		return
-
-	for state: Dictionary in _peers.values():
+	var entry: Dictionary = _objects[handle]
+	_disconnect_signals(entry)
+	_objects.erase(handle)
+	if not entry.service:
+		_native.erase(entry.native_id)
+	for peer: WebSocket in _peers:
+		var state: Dictionary = _peers[peer]
 		for subscription: String in state.subscriptions.keys():
-			if state.subscriptions[subscription].object == handle:
+			if state.subscriptions[subscription].id == handle:
 				state.subscriptions.erase(subscription)
 
-	_broadcast("objects.removed", { "object": handle })
+		if (
+			state.authenticated
+			and (entry.discoverable or not entry.service or state.unlisted.erase(handle))
+		):
+			_notify(peer, "references.retired", { "id": handle })
 
 
 func _unregister_target(target: Object) -> void:
 	for handle: String in _objects.keys():
 		if _objects[handle].target.get_ref() == target:
-			unregister_object(handle)
+			retire_reference(handle)
 
 
 func _disconnect_signals(entry: Dictionary) -> void:
@@ -299,7 +388,7 @@ func _prune_signals() -> void:
 			var used := false
 			for state: Dictionary in _peers.values():
 				for subscription: Dictionary in state.subscriptions.values():
-					if subscription.object == handle and subscription.event == event:
+					if subscription.id == handle and subscription.event == event:
 						used = true
 
 			if not used:
@@ -314,15 +403,18 @@ func _prune_signals() -> void:
 
 func _listen_signal(handle: String, event: String) -> Variant:
 	var entry: Dictionary = _objects[handle]
+	if entry.service:
+		if event in entry.events:
+			return null
+
+		return fail(Failure.INVALID_PARAMS, "Unknown service event")
+
 	if entry.native_signals.has(event):
 		return null
 
 	var target: Object = entry.target.get_ref()
-	if event in entry.events:
-		if not target.has_signal(event):
-			return null
-	elif _builtins == null or not _builtins.native_signals_enabled:
-		return fail(Failure.INVALID_PARAMS, "Undeclared native signals require the Object builtin")
+	if "object.signals" not in _selected:
+		return fail(Failure.INVALID_PARAMS, "Native signals are unavailable")
 
 	if not target.has_signal(event):
 		return fail(Failure.INVALID_PARAMS, "Unknown registered event or signal")
@@ -330,7 +422,7 @@ func _listen_signal(handle: String, event: String) -> Variant:
 	# COMPAT SHIM: Godot 4.3 cannot parse an inline variadic callback.
 	# Without 4.3 support, inline that callback and remove the signal factory.
 	var listener := func(args: Array):
-		publish(handle, event, args)
+		publish_event(handle, event, args)
 
 	var callback: Callable = signal_factory.create(target, event, listener)
 	if not callback.is_valid():
@@ -344,10 +436,13 @@ func _listen_signal(handle: String, event: String) -> Variant:
 	return null
 
 
-func publish(handle: String, event: String, value: Variant, at: Dictionary = { }) -> void:
+func publish_event(handle: String, event: String, value: Variant, at: Dictionary = { }) -> void:
 	if (
 		not _objects.has(handle)
-		or (event not in _objects[handle].events and not _objects[handle].native_signals.has(event))
+		or (
+			event not in _objects[handle].get("events", [])
+			and not _objects[handle].native_signals.has(event)
+		)
 	):
 		return
 
@@ -356,10 +451,10 @@ func publish(handle: String, event: String, value: Variant, at: Dictionary = { }
 		var state: Dictionary = _peers[peer]
 		for subscription: String in state.subscriptions:
 			var entry: Dictionary = state.subscriptions[subscription]
-			if entry.object == handle and entry.event == event:
+			if entry.id == handle and entry.event == event:
 				_notify(
 					peer,
-					"object.event",
+					"events.published",
 					_event_params(subscription, handle, event, value, event_clock),
 				)
 
@@ -367,11 +462,14 @@ func publish(handle: String, event: String, value: Variant, at: Dictionary = { }
 ## Preflight the same event envelope and serializer used by publish().
 func publication_error(handle: String, event: String, value: Variant, at: Dictionary) -> Variant:
 	var longest_subscription := ""
+	var longest_bytes := 0
 	for state: Dictionary in _peers.values():
 		for subscription: String in state.subscriptions:
 			var entry: Dictionary = state.subscriptions[subscription]
-			if entry.object == handle and entry.event == event:
-				if subscription.length() > longest_subscription.length():
+			if entry.id == handle and entry.event == event:
+				var size := JSON.stringify(subscription).to_utf8_buffer().size()
+				if size > longest_bytes:
+					longest_bytes = size
 					longest_subscription = subscription
 
 	var params := _event_params(longest_subscription, handle, event, value, at)
@@ -379,7 +477,7 @@ func publication_error(handle: String, event: String, value: Variant, at: Dictio
 	if encoded is Failure:
 		return encoded
 
-	var message: Variant = _serialize(_rpc.make_notification("object.event", encoded))
+	var message: Variant = _serialize(_rpc.make_notification("events.published", encoded))
 
 	return message if message is Failure else null
 
@@ -393,7 +491,7 @@ func _event_params(
 ) -> Dictionary:
 	return {
 		"subscription": subscription,
-		"object": handle,
+		"id": handle,
 		"event": event,
 		"value": value,
 		"clock": at,
@@ -433,7 +531,7 @@ func _process(_delta: float) -> void:
 
 	for handle: String in _objects.keys():
 		if _objects[handle].target.get_ref() == null:
-			unregister_object(handle)
+			retire_reference(handle)
 
 
 func _accept_connection() -> void:
@@ -449,6 +547,8 @@ func _accept_connection() -> void:
 	_peers[peer] = {
 		"authenticated": false,
 		"subscriptions": { },
+		"unlisted": { },
+		"codec": Values.new(self, peer),
 		"auth_deadline": Time.get_ticks_msec() + AUTH_TIMEOUT_MS,
 	}
 
@@ -542,9 +642,13 @@ func _request(peer: WebSocket, request: Variant) -> Variant:
 	if result is Failure:
 		return _rpc.make_response_error(result.code, result.message, id)
 
-	var encoded: Variant = _values.encode(result)
+	var encoded: Variant = _peers[peer].codec.encode(result) if _peers.has(peer) else null
 	if encoded is Failure:
-		return _rpc.make_response_error(encoded.code, encoded.message, id)
+		var response := _rpc.make_response_error(encoded.code, encoded.message, id)
+		if request.method == "service.invoke":
+			response.error.data = { "submitted": true }
+
+		return response
 
 	return _rpc.make_response(encoded, id)
 
@@ -555,7 +659,7 @@ func _dispatch(peer: WebSocket, method: String, params: Dictionary) -> Variant:
 		if not _token.is_empty() and params.get("token") != _token:
 			return Failure.new(Failure.AUTHENTICATION_FAILED, "Authentication failed")
 
-		if params.get("protocol", 1) != PROTOCOL_VERSION:
+		if params.get("protocol") != PROTOCOL_VERSION:
 			return fail(Failure.UNSUPPORTED_PROTOCOL, "Unsupported protocol version")
 
 		state.authenticated = true
@@ -566,24 +670,25 @@ func _dispatch(peer: WebSocket, method: String, params: Dictionary) -> Variant:
 			"engine": Engine.get_version_info(),
 			"clock": _clock(),
 			"physics_ticks_per_second": Engine.physics_ticks_per_second,
-			"objects": _dispatch(peer, "objects.list", { }),
+			"services": _list_services(),
+			"features": _selected,
 		}
 	if not state.authenticated:
 		return Failure.new(Failure.AUTHENTICATION_FAILED, "Authenticate with session.hello first")
 
-	if method == "objects.list":
-		return _list_objects()
+	if method == "services.list":
+		return _list_services()
 
-	if method == "object.unsubscribe":
+	if method == "events.unsubscribe":
 		var removed: bool = state.subscriptions.erase(params.get("subscription", ""))
 		_prune_signals()
 
 		return removed
 
-	if method not in ["object.describe", "object.observe", "object.call", "object.subscribe"]:
+	if method not in ["service.describe", "service.observe", "service.invoke", "events.subscribe"]:
 		return Failure.new(Failure.METHOD_NOT_FOUND, "Unknown method: " + method)
 
-	var handle: Variant = params.get("object")
+	var handle: Variant = params.get("id")
 	if (
 		not handle is String or not _objects.has(handle)
 		or _objects[handle].target.get_ref() == null
@@ -591,17 +696,20 @@ func _dispatch(peer: WebSocket, method: String, params: Dictionary) -> Variant:
 		return Failure.new(Failure.UNKNOWN_HANDLE, "Unknown or expired object")
 
 	var entry: Dictionary = _objects[handle]
+	if not entry.service and method != "events.subscribe":
+		return fail(Failure.INVALID_PARAMS, "Expected a service ID")
+
 	match method:
-		"object.describe":
+		"service.describe":
 			return _describe(handle)
-		"object.observe":
+		"service.observe":
 			var value: Variant = entry.observer.call() if entry.observer.is_valid() else null
 			if value is Failure:
 				return value
 
-			return { "object": handle, "value": value, "clock": _clock() }
-		"object.call":
-			var operation: Variant = params.get("method")
+			return { "id": handle, "value": value, "clock": _clock() }
+		"service.invoke":
+			var operation: Variant = params.get("operation")
 			if not operation is String or not entry.operations.has(operation):
 				return Failure.new(Failure.METHOD_NOT_FOUND, "Unknown registered operation")
 
@@ -612,31 +720,48 @@ func _dispatch(peer: WebSocket, method: String, params: Dictionary) -> Variant:
 				)
 
 			_request_peer = peer
-			var result: Variant = entry.operations[operation].call(params.get("params", { }))
+			var args: Dictionary = params.get("params", { })
+			var result: Variant
+			if entry.tool:
+				var callback: Callable = entry.operations[operation]
+				result = callback.call(args)
+			else:
+				var method_entry: Operation = entry.operations[operation]
+				result = method_entry.invoke(args, peer)
+
 			_request_peer = null
 
 			return result
-		"object.subscribe":
+		"events.subscribe":
 			if state.subscriptions.size() >= 128:
 				return fail(Failure.RESOURCE_LIMIT, "Subscription limit reached")
 
 			if not params.get("event") is String:
 				return fail(Failure.INVALID_PARAMS, "Expected event name")
 
+			var subscription: Variant = params.get("subscription")
+			if (
+				not subscription is String or subscription.is_empty()
+				or subscription.to_utf8_buffer().size() > 64
+				or state.subscriptions.has(subscription)
+			):
+				return fail(
+					Failure.INVALID_PARAMS,
+					"Expected a unique subscription ID (1-64 bytes)",
+				)
+
 			var error: Variant = _listen_signal(handle, params.event)
 			if error is Failure:
 				return error
 
-			_next_subscription += 1
-			var subscription := str(_next_subscription)
-			state.subscriptions[subscription] = { "object": handle, "event": params.event }
+			state.subscriptions[subscription] = { "id": handle, "event": params.event }
 
-			return subscription
+			return true
 
 	return Failure.new(Failure.INTERNAL_ERROR, "Dispatch failed")
 
 
-func _list_objects(_params: Dictionary = { }) -> Array[Dictionary]:
+func _list_services() -> Array[Dictionary]:
 	var objects: Array[Dictionary] = []
 	for handle: String in _objects:
 		if _objects[handle].target.get_ref() != null and _objects[handle].discoverable:
@@ -651,13 +776,15 @@ func _describe(handle: String) -> Dictionary:
 	var description := {
 		"id": handle,
 		"label": entry.label,
-		"kind": entry.kind,
-		"operations": entry.operations.keys(),
+		"contract": entry.contract,
+		"operations": Array(PackedStringArray(entry.operations.keys())),
 		"operation_info": entry.operation_info,
-		"events": entry.events,
+		"events": Array(entry.events),
+		"conditions": Array(PackedStringArray(entry.conditions.keys())),
+		"version": entry.version,
 	}
-	if not entry.version.is_empty():
-		description["version"] = entry.version
+	if entry.tool:
+		description["tool"] = true
 
 	return description
 
@@ -680,7 +807,7 @@ func _send(peer: WebSocket, value: Variant) -> void:
 
 
 func _notify(peer: WebSocket, method: String, params: Dictionary) -> void:
-	var encoded: Variant = _values.encode(params)
+	var encoded: Variant = _peers[peer].codec.encode(params)
 	if encoded is Failure:
 		_send(
 			peer,
@@ -689,7 +816,7 @@ func _notify(peer: WebSocket, method: String, params: Dictionary) -> void:
 				{
 					"method": method,
 					"subscription": params.get("subscription"),
-					"object": params.get("object"),
+					"id": params.get("id"),
 					"code": encoded.code,
 					"message": encoded.message,
 				},

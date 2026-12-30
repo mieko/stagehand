@@ -1,86 +1,200 @@
-# Stagehand
+# Hosting Stagehand in Godot
 
-The Stagehand addon exposes a Godot game to external clients over a persistent
-JSON-RPC 2.0 WebSocket connection. It is written in GDScript. See
-[engine compatibility](../../docs/development.md#compatibility-and-limits).
+For local debugging, [add the debug autoload](../../README.md#try-it-in-your-game).
+For players and mods, start with a bridge and publish only what you want
+the game to offer.
 
-The addon is the scripts in this directory. Copy this directory into a Godot
-project; create the bridge from a game-owned startup node when control is wanted:
+A **bridge** is the node that accepts connections. A **service** is a named
+part of your game's API, such as an inventory or a scoreboard. One bridge
+can host many services. Put it on a long-lived node if clients should stay
+connected across scene changes. A service can come and go with its owner.
+
+## Start a bridge
+
+This example serves the stock client and docs on a local port. Add the
+addon to your project first. If you put it somewhere other than
+`addons/stagehand`, adjust the preload path.
 
 ```gdscript
+extends Node
+
 const Stagehand = preload("res://addons/stagehand/bridge.gd")
+var bridge := Stagehand.new()
 
 
 func _ready() -> void:
-	var token := OS.get_environment("STAGEHAND_TOKEN")
-	if token.is_empty():
-		return
-
-	var bridge := Stagehand.new()
-	bridge.name = "Stagehand"
 	add_child(bridge)
+	# Enable tools and publish your initial services here.
 
-	var error := bridge.enable_builtins() # All optional endpoints.
+	var error := bridge.serve_client()
 	if error == OK:
-		error = bridge.start(token, 0) # Loopback; 0 selects an available port.
-
+		error = bridge.start_local()
 	if error != OK:
 		push_error(error_string(error))
-		bridge.queue_free()
-
 		return
 
-	print("Stagehand address: http://127.0.0.1:", bridge.get_port())
+	print("http://localhost:", bridge.get_port())
 ```
 
-Nothing starts merely because the addon is present. For scene transitions, put the
-bridge under a deliberately persistent game node if the connection should survive.
-Removing it closes connections and releases its synthetic inputs. No autoload or
-project settings are installed by this package.
+Anyone on this computer can connect. See [remote connections](#remote-connections)
+for authentication. The address works in a browser for discovery and in the
+[JavaScript client](../../client/README.md) for control.
 
-The no-argument `enable_builtins()` call is shorthand for:
+## Choose the listener's features
+
+Skip `enable` for a game API with no built-in tools. For a mod that also
+needs to navigate menus, call it once before starting the bridge:
 
 ```gdscript
-bridge.enable_builtins(
-	["Runtime", "SceneTree", "Object", "Screen", "Input", "Script", "PropertyRecorder"],
-)
+var setup := bridge.enable(["scene", "object.read", "input"])
+if setup != OK:
+	push_error(error_string(setup))
+	return
 ```
 
-Pass a subset such as `["Runtime", "Screen", "Input"]` to expose only those
-endpoints. Call this method once with the desired set. Passing `[]`, or omitting
-the call, leaves optional builtins disabled; Registry and your game-owned
-registrations remain available. The
-[protocol reference](api.md#optional-builtin-operations) lists
-each builtin's operations.
+This selection applies to every connection. It grants more than menu access:
+for example, `object.read` can read hidden state. See the [feature table](../../docs/security.md)
+before choosing. To omit the code itself, make a
+[restricted build](../../docs/development.md#restricted-builds).
 
-`enable_builtins()` returns `OK`, `ERR_INVALID_PARAMETER` for unknown names, or
-`ERR_ALREADY_IN_USE` if already configured. Validation happens before installation,
-so a failed initial attempt can be corrected and retried. Repeated names in a valid
-list are deduplicated. These are Godot `Error` values, not JSON-RPC failure codes.
+`bridge.configuration()` reports `available` (included in the build),
+`selected` (enabled here) and `configured` (whether you've made a selection).
+An invalid selection returns `ERR_INVALID_PARAMETER`. A second selection
+returns `ERR_ALREADY_IN_USE`, even after stopping and restarting the listener.
 
-The game-side query is available before and after setup:
+## Publish a service
+
+Suppose your game already has an inventory node with two methods,
+`try_equip(slot: int, item: String) -> bool` and
+`drop_item(slot: int, count: int = 1) -> void`. Register them directly:
 
 ```gdscript
-print(bridge.builtin_configuration())
+func publish_inventory(inventory) -> void:
+	bridge.expose("Inventory", inventory, {
+		"operations": {
+			"equip": inventory.try_equip,
+			"drop": inventory.drop_item,
+		},
+	})
 ```
 
-It returns `{configured, available, selected}`. The lists are copies in canonical
-name order. `configured` is false until setup succeeds; an explicit `[]` succeeds
-with `configured: true` and an empty selection. This reports the startup selection, not the lifetime of each endpoint;
-Registry lists the currently exposed objects.
+The client calls `inventory.equip(2, 'sword')` or `inventory.drop(2)`.
+Godot supplies the default count. You can change the GDScript method name
+without changing the public name. Keep parameter names stable: clients
+send arguments by name.
 
-Selecting both Input and Script adds `hold_until` to Input. See
-[conditional input](api.md#conditional-input) for its GDScript
-condition and bounded execution rules.
+Stagehand reads the signature once at registration. Parameters can be
+`bool`, `int`, `float`, `String`, `Dictionary`, `Variant` or arrays of those
+types. A single `payload: Dictionary` is still one named parameter.
+For other shapes, use a handler. If registration fails, `expose` reports
+the error and returns `null`.
 
-Every client with the token can use the selected endpoints. Enable Object, Script
-or PropertyRecorder only for clients you trust to run code on your machine. Use a private,
-unpredictable launch token; the listener defaults to `127.0.0.1`.
-See [security](../../docs/security.md) for what each builtin lets a client do.
+### Know who's asking
+
+In an ordinary method, `bridge.request_peer()` identifies the connection
+during the call. For a whole request dictionary and an explicit caller,
+use `Stagehand.handler`. This also works for lambdas, bound callables and
+other languages where Stagehand can't read a GDScript signature.
+
+```gdscript
+var match_api: Stagehand.Service
+
+func publish_match() -> void:
+	match_api = bridge.expose("Table", self, {
+		"contract": "Match",
+		"version": "1",
+		"operations": { "play": Stagehand.handler(play) },
+		"observe": snapshot,
+		"events": ["changed"],
+		"conditions": { "ready": ready_to_play },
+	})
+
+func play(params: Dictionary, caller: Object) -> Variant:
+	if not may_play(caller, params):
+		return bridge.fail(-32602, "Illegal move")
+	var receipt = play_card(params.card)
+	match_api.publish("changed", snapshot())
+	return receipt
+```
+
+A handler takes `(params, caller)`. Stagehand supplies the caller; the
+game decides what that caller may do. An optional [signature](../../docs/protocol.md#registered-methods)
+validates and converts the fields before the call. Omitted keys stay absent.
+
+Callbacks run synchronously. For work that takes more than a frame,
+capture the caller before queuing it, check permission again when applying
+it, and release its controls on `bridge.connection_closed`.
+See [finishing an action](../../docs/protocol.md#asynchronous-operations).
+
+### Names and lifetimes
+
+In the example, clients look up `Table`. The `contract` field identifies the
+API it implements (`Match`), so several tables can share one client binding.
+It defaults to the label. The version defaults to `"1"`.
+
+Each registration has a distinct ID. Return a `Stagehand.Service` from an
+operation to give the caller another API, or return a Node to give it an
+object reference. `"listed": false` hides a service from discovery, not
+from callers who already know its ID.
+
+Services owned by a Node retire when it leaves the tree. Keep other owners
+alive yourself. Call `retire()` when a service ends or its signature
+changes, even if the underlying object survives.
+
+## Let clients wait for a condition
+
+For a persistent state such as a player's turn, provide a zero-argument
+`observe` callback and publish `changed` when the answer can change.
+This supports [client waits](../../client/README.md#waiting-for-a-result)
+without enabling any tools. A Godot signal with the same name doesn't
+publish a service event.
+
+For a check that must happen on a physics tick, enable `conditions`.
+The `ready` condition in the Table example belongs to that service.
+For a check that lives as long as the bridge, include it in your one
+call to `enable`:
+
+```gdscript
+var error := bridge.enable(["conditions"], { "ready_to_play": ready_to_play })
+```
+
+Return a boolean or `{ "matched": bool, "value": data }`.
+See [condition timing](../../docs/protocol.md#conditions).
+
+## Let someone watch
+
+The stock client knows how to [watch a Spectator service](../../client/README.md#spectating).
+Expose just the information a spectator should see. Publish a change even
+when a human made the move.
+
+```gdscript
+var spectator: Stagehand.Service
+
+
+func publish_scoreboard() -> void:
+	spectator = bridge.expose("Spectator", self, {
+		"version": "2",
+		"observe": _scoreboard,
+		"events": ["changed"],
+	})
+
+
+func _scoreboard() -> Dictionary:
+	return { "score": score, "round": current_round }
+
+
+func _on_scoreboard_changed() -> void:
+	spectator.publish("changed", null)
+```
+
+Set `"version": "2"` explicitly. The default for ordinary services is `"1"`.
+Return `null` while there's no view to show. For several viewpoints use
+distinct labels and set `"contract": "Spectator"` on each. Offering a
+spectator view doesn't revoke other permissions on that connection.
 
 ## Serve the matching client and API reference
 
-The addon ships its standalone Node.js 22+ client and Stagehand API reference.
+The addon includes a standalone JavaScript client and the Stagehand guide.
 Call `serve_client()` before starting the listener to publish them. Supply a
 game reference if you have one:
 
@@ -94,168 +208,98 @@ publishing assets. In an export preset, include
 `addons/stagehand/client.mjs,addons/stagehand/api.md` in the non-resource file
 filter and add the path to your game reference if supplied.
 
-The index at `/` links to the published `/client.mjs`, `/api.md`, and optional
-`/game.md`. These downloads are public to clients that can reach the listener.
+Include `addons/stagehand/client.d.mts` in the filter for editor support beside
+the stock client. For a custom client, see [ship game types](#ship-game-types).
+
+The index at `/` links to the published client, types and API documents. These
+downloads are public to clients that can reach the listener.
 Pass the same HTTP base address to `connect()` for RPC at `/rpc`. Set
 `app_name` before `start()` to name the game on the index.
 
 ### Bundle a game-specific client
 
-The core client can call any registered operation. To add named methods for
-your game, save an entry point such as `game-client.mjs` in your project root.
-This example adds a method for the [Greeter example](../../README.md#expose-a-game-operation)
-and keeps the core module's named exports.
-
-```js
-import { connect as connectStagehand, forwardMethods } from './addons/stagehand/client.mjs';
-export * from './addons/stagehand/client.mjs';
-
-export function connect(address, options = {}) {
-  return connectStagehand(address, {
-    ...options,
-    wrappers: {
-      example: forwardMethods(['hello']),
-      ...options.wrappers,
-    },
-  });
-}
-```
-
-With esbuild available as a development tool, run this from the Godot project root:
+If the stock client fits, skip this step. Bundling changes the JavaScript API;
+it doesn't grant or restrict access to the game. For a custom
+[game connector](../../client/README.md#a-game-client),
+keep the Stagehand checkout in `stagehand/`. Import from `godot-stagehand` in
+your game module. From your game directory, install esbuild once if needed and
+build the downloadable client whenever its sources change.
 
 ```sh
-npx esbuild game-client.mjs --bundle --platform=node --format=esm \
-  --outfile=stagehand/client.mjs
+npm install --save-dev esbuild
+node stagehand/tools/bundle.mjs client/game.mjs dist/client.mjs
 ```
 
-Pass `"res://stagehand/client.mjs"` as the second argument to `serve_client()`
-and include that file in the export preset in place of the default client.
-If your mod mounts its assets under a different resource directory, pass the
-packaged core reference path as the third argument.
-The bundle includes the imported modules. Users download and import one file.
-[esbuild's Node guide](https://esbuild.github.io/getting-started/#bundling-for-node)
+The optional tool resolves esbuild from the entry's project or uses an esbuild
+executable on PATH. It bundles the client from this Stagehand checkout into
+one Node 22 ESM file. Existing build scripts can call it directly.
+
+```js
+import { buildClient } from './stagehand/tools/bundle.mjs';
+
+await buildClient({ entry: 'client/game.mjs', output: 'dist/client.mjs' });
+```
+
+### Ship game types
+
+If `client/game.d.mts` exists beside `client/game.mjs`, the same command
+writes `dist/client.d.mts` for the game and `dist/stagehand.d.mts` for the selected
+addon. Save both beside `client.mjs` for editor support. Only the JS file runs.
+Re-export Stagehand in both the JavaScript entry and its declarations. Your game
+can define its own `connect` while `connectStagehand` still opens the tools client.
+
+```ts
+import type { StagehandClient } from 'godot-stagehand';
+export * from 'godot-stagehand';
+
+export interface Game {
+  client: StagehandClient;
+  score(): Promise<number>;
+}
+export function connect(address: string): Promise<Game>;
+```
+
+The helper rewrites the declaration imports and re-exports to `./stagehand.mjs`.
+TypeScript resolves this to `stagehand.d.mts`. There is no second runtime module.
+For a restricted distribution, pass the output directory of `buildStagehand` as
+`addon` to `buildClient`. Check the three files with `tsc` outside your source tree.
+
+Include all three files in your export and publish both type links on the index.
+
+```gdscript
+var error := bridge.serve_client(
+    "res://docs/game.md",
+    "res://dist/client.mjs",
+    "",
+    "res://dist/client.d.mts",
+    "res://dist/stagehand.d.mts",
+)
+```
+
+Custom clients can supply only their own declaration file or omit both type paths.
+You can serve a self-contained module produced another way. Only the build machine needs esbuild.
 
 ## Remote connections
 
-`start(token, port = 0, bind_address = "127.0.0.1")` keeps remote access opt-in.
-`"localhost"` listens on both available loopback families using the same port and
-bridge instance. If either available family cannot bind, startup fails without
-leaving a partial listener. Use Godot's `"*"` convention to listen on all IPv4 and IPv6 interfaces. For a
-narrower binding, use `"0.0.0.0"` for IPv4 only, `"::"` for IPv6 only, or a specific
-interface IP. Port `0` still selects an available port, returned by `get_port()`.
+`start_local()` uses the available loopback interfaces on one port without
+a token. For a shared machine, use `bridge.start(token)`. This requires a
+nonempty token and defaults to `127.0.0.1`.
 
-For example, start the game-side bridge with:
+To accept remote connections, pass a specific interface address or `"*"`
+for all interfaces:
 
 ```gdscript
 var error := bridge.start(token, 49152, "*")
 ```
 
-The client connects using the game's reachable hostname or IP, with the same token:
+Use `"0.0.0.0"` for IPv4 only, `"::"` for IPv6 only, or `"localhost"` for
+both available loopback families. With port `0`, read the chosen port with
+`bridge.get_port()` after startup succeeds.
 
-```js
-const game = await connect("http://game-host:49152", {
-  token: process.env.STAGEHAND_TOKEN,
-});
-```
+Give the client the reachable address with `"/#token=" + token.uri_encode()`
+appended to the origin. Keep that URL private. The docs and client files
+remain public to anyone who can reach the server.
 
-The addon serves plain HTTP and WebSocket, which do not encrypt the token or traffic. Use a
-trusted network or an encrypted tunnel; for TLS termination in front of the addon,
-the client can use the proxy's `https://` base address. Mount Stagehand at the root. Forward HTTP/1.1
-upgrades on `/rpc` and preserve any incoming `Origin` header. For a loopback
-backend, use its loopback host in the upstream `Host` header. An SSH local
-forward can use a different local port; connect to its loopback address.
-
-`start()` requires a nonempty token. Use `start_local(port = 0)` to explicitly
-allow tokenless access on the available loopback interfaces. Any local process
-that can reach that listener can use the registered operations. Both modes
-reject WebSocket upgrades carrying an `Origin` header. See [security](../../docs/security.md).
-
-## JavaScript
-
-Use Node 22+ and the [downloaded or copied client module](../../README.md#connect-from-javascript).
-This example assumes a `move_forward` InputMap action and a rendered viewport.
-
-```js
-import { connect } from "./stagehand-client.mjs";
-import { writeFile } from "node:fs/promises";
-
-const game = await connect("http://127.0.0.1:49152", {
-  token: process.env.STAGEHAND_TOKEN,
-});
-
-try {
-  const input = await game.root("Input");
-  const movement = await input.sequence({
-    ticks: 12,
-    events: [{ at_tick: 0, pressed: true, input: { action: "move_forward" } }],
-  });
-  console.log(movement.reason); // => sequence_exhausted
-
-  const screen = await game.root("Screen");
-  const capture = await screen.capture();
-  await writeFile("/tmp/stagehand.png", capture.image);
-} finally {
-  game.close();
-}
-```
-
-`sequence()` awaits completion. Completion reports input execution, not whether
-the character reached a destination. See the [client guide](../../client/README.md)
-for acceptance, cancellation, subscriptions and wrappers.
-
-## Registering game-owned objects
-
-Registration supplies a label, kind, named operations, optional observation
-callback, and events. Operation callbacks receive one Dictionary, execute on
-Godot's main thread, and return a normal value or `bridge.fail(code, message)`.
-The `kind` also selects optional [client wrapper factories](../../client/README.md#wrapper-factories).
-
-```gdscript
-var handle := bridge.register_object(
-	counter,
-	"Counter B",
-	"counter",
-	{ "increment": counter.increment },
-	counter.observe,
-	["changed"],
-	{ }, # Optional operation descriptions.
-	true, # Listed in Registry.
-	"1.0", # Optional game-owned contract version.
-)
-
-bridge.publish(handle, "changed", counter.count)
-# Explicit removal is also available:
-# bridge.unregister_object(handle)
-```
-
-`counter.increment(params)` owns numeric validation and mutation;
-`counter.observe()` returns its current state. See the standalone fixture for a
-complete working example of both callbacks and immediate event publication.
-
-The optional `operation_info` Dictionary supplies game-owned argument/return
-descriptions in discovery, independent of native release reflection. It describes
-the operations; their callbacks still own validation.
-
-Declare native signal names in `events` to expose them without Object; Stagehand
-connects those signals automatically. Other declared event names use `publish()`.
-Use one publication path per event. The `discoverable` argument controls listing
-and registration notifications; an unlisted handle's declared operations/events
-remain available to callers who know it.
-
-The optional `version` identifies your object's API contract. Empty strings are
-omitted from discovery; Stagehand does not interpret or negotiate versions.
-
-Node removal invalidates its handles and subscriptions. Other Objects use weak
-references and are pruned once freed. Registration retains operation callbacks;
-when those retain a RefCounted target, unregister it explicitly at its owner's
-lifecycle boundary. Handles are scoped to this running bridge instance, not durable
-NodePaths or JavaScript numbers. `Registry.list` includes only registered roots,
-not every live reference a client has received.
-
-Game logic and asynchronous actions belong to game-owned endpoints.
-`bridge.clock()` supplies observation metadata for their game-side callbacks.
-Global Input can affect the human-controlled character; independent character
-controls belong in your game's operations.
-
-See [the protocol](api.md) for methods, types, timing, limits, and input
-semantics. See [development](../../docs/development.md) for tested scope and commands.
+Stagehand serves plain HTTP and WebSocket. See
+[protecting the connection](../../docs/security.md#protect-the-connection)
+for tunnels, proxies and untrusted networks.
