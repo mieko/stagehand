@@ -10,6 +10,16 @@ import { pathToFileURL } from 'node:url';
 import { connect } from '../../addons/stagehand/client.mjs';
 import { bundlerEnv, launchFixture } from './fixture.mjs';
 
+test('a missing global WebSocket explains how to supply the constructor', async () => {
+  const socket = globalThis.WebSocket;
+  try {
+    globalThis.WebSocket = undefined;
+    await assert.rejects(connect('http://localhost:1234'), /connect\(url, \{ WebSocket \}\)/);
+  } finally {
+    globalThis.WebSocket = socket;
+  }
+});
+
 test('the client derives the RPC address from the HTTP or HTTPS base', async () => {
   const seen = [];
   const intercepted = new Error('intercepted WebSocket construction');

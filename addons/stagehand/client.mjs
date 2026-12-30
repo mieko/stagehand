@@ -1032,6 +1032,10 @@ export async function connect(
     }
   }
 
+  if (typeof Socket !== 'function') {
+    throw new TypeError('No WebSocket constructor. Supply one with connect(url, { WebSocket }).');
+  }
+
   const rpc = new URL('/rpc', base.origin);
   rpc.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
   const socket = new Socket(rpc.href);
