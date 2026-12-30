@@ -360,7 +360,10 @@ func retire_reference(handle: String) -> void:
 			state.authenticated
 			and (entry.discoverable or not entry.service or state.unlisted.erase(handle))
 		):
-			_notify(peer, "references.retired", { "id": handle })
+			if state.has("batch_retirements"):
+				state.batch_retirements.append(handle)
+			else:
+				_notify(peer, "references.retired", { "id": handle })
 
 
 func _unregister_target(target: Object) -> void:
@@ -577,9 +580,20 @@ func _poll_peer(peer: WebSocket) -> void:
 			_send(peer, _rpc.make_response_error(Failure.PARSE_ERROR, "Invalid JSON"))
 			continue
 
+		# A later call in a batch can retire a reference in an earlier reply.
+		# Send that retirement after the reply to this caller only.
+		if parser.data is Array:
+			session.batch_retirements = []
+
 		var response: Variant = _request(peer, parser.data)
 		if response != null:
 			_send(peer, response)
+
+		if parser.data is Array and _peers.has(peer):
+			for handle: String in session.batch_retirements:
+				_notify(peer, "references.retired", { "id": handle })
+
+			session.erase("batch_retirements")
 
 	peer.flush()
 

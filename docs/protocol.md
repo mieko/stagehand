@@ -87,6 +87,9 @@ A service publishes declared events explicitly. A same-named signal on its
 owner stays separate. With `object.signals` a native reference can subscribe
 to signals and receive the array of arguments. For unlisted services the host
 sends retirement to peers that received the service even without subscriptions.
+If a batch returns a reference and then retires it, the caller receives the
+batch reply before the retirement notice. The host rejects further use of the
+reference as soon as it retires.
 
 ## Spectator
 

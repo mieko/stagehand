@@ -38,8 +38,8 @@ async function start(t, features = []) {
     for (const client of clients) client.close();
     await fixture.stop();
   });
-  return async (bindings = services) => {
-    const game = await connect(fixture.connectionUrl, { services: bindings });
+  return async (bindings = services, WebSocket) => {
+    const game = await connect(fixture.connectionUrl, { services: bindings, WebSocket });
     clients.push(game);
     return game;
   };
@@ -76,6 +76,29 @@ test('service-only hosts return live unlisted bindings distinct from their owner
   assert.notEqual(next, view);
   assert.equal((await b.services.roster.lookup()).mine, false);
   assert.deepEqual(notifications, []);
+});
+
+test('a batch returning then retiring a service cannot revive its binding', async (t) => {
+  class BatchSocket extends WebSocket {
+    #batch = [];
+    send(message) {
+      this.#batch.push(JSON.parse(message));
+      if (this.#batch.length === 1) {
+        queueMicrotask(() => super.send(JSON.stringify(this.#batch.splice(0))));
+      }
+    }
+  }
+
+  const open = await start(t);
+  const game = await open(services, BatchSocket);
+  const { lookup, reset } = game.services.roster;
+  const { view } = await lookup();
+  const [again] = await Promise.all([lookup(), reset()]);
+  const next = await lookup();
+  assert.equal(again.view, view);
+  assert.equal(view.remote.active, false);
+  assert.notEqual(next.view, view);
+  assert.equal(next.view.remote.active, true);
 });
 
 test('service predicates follow a specific lifetime even when the name is reused', async (t) => {
