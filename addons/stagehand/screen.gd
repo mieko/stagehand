@@ -23,7 +23,7 @@ func _init(owner: Node) -> void:
 				"viewports": viewports,
 				"dimensions": dimensions,
 				"capture": capture,
-				"capture_chunk": capture_chunk,
+				"captureChunk": capture_chunk,
 			},
 		},
 	)
@@ -74,9 +74,9 @@ func dimensions(params: Dictionary) -> Variant:
 
 	return {
 		"viewport": viewport,
-		"logical_size": viewport.get_visible_rect().size,
-		"texture_size": viewport.get_texture().get_size(),
-		"render_frame": Engine.get_frames_drawn(),
+		"logicalSize": viewport.get_visible_rect().size,
+		"textureSize": viewport.get_texture().get_size(),
+		"renderFrame": Engine.get_frames_drawn(),
 	}
 
 
@@ -111,8 +111,8 @@ func capture(params: Dictionary) -> Variant:
 		"capture": "%s:capture:%d" % [clock.instance, _next_capture],
 		"clock": clock,
 		"mime": "image/png",
-		"render_frame": Engine.get_frames_drawn(),
-		"physics_tick": Engine.get_physics_frames(),
+		"renderFrame": Engine.get_frames_drawn(),
+		"physicsTick": Engine.get_physics_frames(),
 		"phase": "last_rendered_image",
 	}
 
@@ -124,7 +124,7 @@ func capture(params: Dictionary) -> Variant:
 			return bridge.fail(Failure.INTERNAL_ERROR, "Screenshot requires a connection")
 
 		_captures[peer] = { "id": result.capture, "png": png }
-		result["byte_length"] = png.size()
+		result["byteLength"] = png.size()
 
 	return result
 
@@ -148,7 +148,7 @@ func capture_chunk(params: Dictionary) -> Variant:
 	if end == png.size():
 		_forget_capture(peer)
 
-	return { "base64": chunk, "next_offset": end }
+	return { "base64": chunk, "nextOffset": end }
 
 
 func _forget_capture(peer: WebSocket) -> void:

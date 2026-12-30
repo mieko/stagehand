@@ -93,7 +93,7 @@ static func event(params: Dictionary, down: bool, cursor: Vector2) -> Variant:
 static func sequence(params: Dictionary, cursor: Vector2, manual: Dictionary) -> Variant:
 	var ticks: Variant = params.get("ticks")
 	var events: Variant = params.get("events", [])
-	var budget: Variant = params.get("max_wall_ms", 10000)
+	var budget: Variant = params.get("maxWallMs", 10000)
 	if not (ticks is float or ticks is int) or ticks < 1 or ticks > 3600 or ticks != floor(ticks):
 		return Failure.new(Failure.INVALID_PARAMS, "ticks must be an integer in 1..3600")
 
@@ -104,7 +104,7 @@ static func sequence(params: Dictionary, cursor: Vector2, manual: Dictionary) ->
 		not (budget is float or budget is int)
 		or not is_finite(budget) or budget < 1 or budget > 60000
 	):
-		return Failure.new(Failure.INVALID_PARAMS, "max_wall_ms must be in 1..60000")
+		return Failure.new(Failure.INVALID_PARAMS, "maxWallMs must be in 1..60000")
 
 	var compiled: Array = []
 	for item: Variant in events:
@@ -114,11 +114,11 @@ static func sequence(params: Dictionary, cursor: Vector2, manual: Dictionary) ->
 		):
 			return Failure.new(Failure.INVALID_PARAMS, "Each event needs input and pressed")
 
-		var at: Variant = item.get("at_tick")
+		var at: Variant = item.get("atTick")
 		if not (at is float or at is int) or at < 0 or at >= ticks or at != floor(at):
 			return Failure.new(
 				Failure.INVALID_PARAMS,
-				"at_tick must be an integer inside the sequence",
+				"atTick must be an integer inside the sequence",
 			)
 
 		var entry: Variant = event(item.input, item.pressed, cursor)
@@ -154,7 +154,7 @@ static func hold(params: Dictionary, cursor: Vector2, manual: Dictionary) -> Var
 			return Failure.new(Failure.INVALID_PARAMS, "response must be a finite input sequence")
 
 		var response_params: Dictionary = params.response.duplicate()
-		response_params["max_wall_ms"] = params.get("max_wall_ms", 10000)
+		response_params["maxWallMs"] = params.get("maxWallMs", 10000)
 		response = sequence(response_params, cursor, manual)
 		if response is Failure:
 			return response
@@ -220,7 +220,7 @@ static func scroll(params: Dictionary, cursor: Vector2) -> Variant:
 static func mouse_move(params: Dictionary, cursor: Vector2) -> Variant:
 	var destination: Variant = params.get("position")
 	var origin: Variant = params.get("from", cursor)
-	var duration: Variant = params.get("duration_ms")
+	var duration: Variant = params.get("durationMs")
 	if (
 		not destination is Vector2 or not origin is Vector2
 		or not destination.is_finite() or not origin.is_finite()
@@ -234,6 +234,6 @@ static func mouse_move(params: Dictionary, cursor: Vector2) -> Variant:
 		not (duration is float or duration is int)
 		or not is_finite(duration) or duration < 1 or duration > 60000
 	):
-		return Failure.new(Failure.INVALID_PARAMS, "duration_ms must be in 1..60000")
+		return Failure.new(Failure.INVALID_PARAMS, "durationMs must be in 1..60000")
 
 	return { "from": origin, "to": destination, "duration_ms": duration }

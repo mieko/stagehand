@@ -124,10 +124,10 @@ func rows(offset: int, end: int) -> Array[Dictionary]:
 		result.append(
 			{
 				"index": index,
-				"elapsed_usec": _elapsed[index],
-				"physics_frame": _physics[index],
-				"process_frame": _process[index],
-				"callback_index": _callbacks[index],
+				"elapsedUsec": _elapsed[index],
+				"physicsFrame": _physics[index],
+				"processFrame": _process[index],
+				"callbackIndex": _callbacks[index],
 				"values": values,
 			}
 		)

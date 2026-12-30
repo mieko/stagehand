@@ -29,7 +29,7 @@ export interface Descriptor {
   version: string;
   tool?: boolean;
   operations: string[];
-  operation_info: Params;
+  operationInfo: Params;
   events: string[];
   conditions: string[];
 }
@@ -211,7 +211,7 @@ interface Scene extends RemoteService {
       class: string;
       parent: RemoteObject | null;
       groups: string[];
-    } & { [P in K]?: P extends 'visible_in_tree' ? boolean : unknown }>;
+    } & { [P in K]?: P extends 'visibleInTree' ? boolean : unknown }>;
     more: boolean;
   }>;
   find(query: SceneQuery): Promise<RemoteObject | null>;
@@ -223,19 +223,26 @@ export interface Completion {
   action: string;
   status: string;
   reason: string;
-  simulation_seconds: number;
-  wall_ms: number;
-  condition?: { matched: boolean; value: unknown } | null;
+  simulationSeconds: number;
+  wallMs: number;
+  condition?: {
+    matched: boolean;
+    value?: unknown;
+    clock: Params;
+    phase: 'physics_before';
+    simulationSeconds: number;
+  } | null;
   error?: { code: number; message: string };
 }
 export interface InputCompletion extends Completion {
-  applied_ticks: number;
-  inputs_released: boolean;
-  started_tick: number;
-  finished_tick: number;
-  response_ticks?: number;
+  appliedTicks: number;
+  inputsReleased: boolean;
+  startedTick: number;
+  finishedTick: number;
+  responseStarted?: boolean;
+  responseTicks?: number;
   position?: GodotValue;
-  input: { held_inputs: string[]; synthetic_position: GodotValue };
+  input: { heldInputs: string[]; syntheticPosition: GodotValue };
 }
 export interface Action<T = unknown> {
   readonly id: string;
@@ -279,13 +286,13 @@ export type InputSpec =
   | { button: 'left' | 'middle' | 'right'; position?: GodotValue; key?: never; action?: never };
 export interface Sequence {
   ticks: number;
-  events?: { at_tick: number; pressed: boolean; input: InputSpec }[];
-  max_wall_ms?: number;
+  events?: { atTick: number; pressed: boolean; input: InputSpec }[];
+  maxWallMs?: number;
 }
 type Hold = Wait & { hold: InputSpec[]; response?: Sequence };
-type Move = { position: GodotValue; duration_ms: number; max_wall_ms?: number };
-type Press = { input: string; held: boolean; physics_tick: number };
-type Delivery = { delivered: true; physical_cursor_moved: false; physics_tick: number };
+type Move = { position: GodotValue; durationMs: number; from?: GodotValue };
+type Press = { input: string; held: boolean; physicsTick: number };
+type Delivery = { delivered: true; physicalCursorMoved: false; physicsTick: number };
 export class Input extends RemoteService {
   actions(): Promise<{ actions: { name: string; deadzone: number; bindings: string[] }[] }>;
   click(params: { target: RemoteObject }): Promise<{ delivered: true; position: GodotValue }>;
@@ -313,7 +320,7 @@ interface ConditionalInput {
 type View = { viewport?: RemoteObject };
 export class Screen extends RemoteService {
   viewports(): Promise<Array<{ viewport: RemoteObject; path: string; size: GodotValue }>>;
-  dimensions(params?: View): Promise<{ viewport: RemoteObject; logical_size: GodotValue }>;
+  dimensions(params?: View): Promise<{ viewport: RemoteObject; logicalSize: GodotValue }>;
   /** PNG bytes from the latest rendered viewport image. */
   capture(params?: View): Promise<{ image: Uint8Array; width: number; height: number }>;
 }
@@ -331,14 +338,21 @@ interface Recorder extends RemoteService {
     phase?: 'physics' | 'process' | 'signal';
     source?: RemoteObject;
     signal?: string;
-    every_n?: number;
-    max_samples?: number;
-    max_seconds?: number;
+    everyN?: number;
+    maxSamples?: number;
+    maxSeconds?: number;
   }): Promise<Params>;
   stop(): Promise<Params & { count: number }>;
   read(params?: { offset?: number; limit?: number }): Promise<{
-    samples: { values: unknown[] }[];
-    next_offset: number;
+    samples: {
+      index: number;
+      elapsedUsec: number;
+      physicsFrame: number;
+      processFrame: number;
+      callbackIndex: number;
+      values: unknown[];
+    }[];
+    nextOffset: number;
     status: Params;
     offset: number;
   }>;
@@ -371,6 +385,7 @@ export class StagehandClient<B extends Bindings = {}> {
   readonly services: Bound<B>;
   readonly session: {
     protocol: 2;
+    physicsTicksPerSecond?: number;
     services: Descriptor[];
     features: Feature[];
     instance: string;

@@ -156,10 +156,11 @@ For a check that lives as long as the bridge, include it in your one
 call to `enable`:
 
 ```gdscript
-var error := bridge.enable(["conditions"], { "ready_to_play": ready_to_play })
+var error := bridge.enable(["conditions"], { "readyToPlay": ready_to_play })
 ```
 
-Return a boolean or `{ "matched": bool, "value": data }`.
+The client uses the public name `readyToPlay`. The callback keeps its
+GDScript name and returns a boolean or `{ "matched": bool, "value": data }`.
 See [condition timing](../../docs/protocol.md#conditions).
 
 ## Let someone watch

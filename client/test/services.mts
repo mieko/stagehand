@@ -33,6 +33,12 @@ if (game.input) {
   await game.input.press({ button: 'Space' });
   // @ts-expect-error An action and a key are two distinct inputs.
   await game.input.tap({ key: 'Space', action: 'jump' });
+  const step = await game.input.sequence({
+    ticks: 2,
+    events: [{ atTick: 0, input: { action: 'move_forward' }, pressed: true }],
+    maxWallMs: 500,
+  });
+  step.input.syntheticPosition.args;
   const actor = game.service('Player');
   if (actor && game.input.holdUntil) {
     const result = await game.input.holdUntil({
@@ -40,8 +46,20 @@ if (game.input) {
       until: actor.condition('climbing'),
       maxSimulationSeconds: 5,
     });
-    result.applied_ticks.toFixed();
+    result.appliedTicks.toFixed();
   }
+}
+if (game.scene && game.recorder) {
+  const object = await game.scene.one({ name: 'Player' });
+  await game.recorder.record({
+    tracks: [{ object, property: 'global_position' }],
+    everyN: 2,
+    maxSamples: 30,
+    maxSeconds: 5,
+  });
+  const { samples, nextOffset } = await game.recorder.read();
+  samples[0].elapsedUsec.toFixed();
+  await game.recorder.read({ offset: nextOffset });
 }
 game.close();
 
@@ -56,8 +74,8 @@ for await (const frame of session.spectate()) {
   console.log(frame.view);
   break;
 }
-const page = await session.scene?.query({ class: 'Button', include: ['text', 'visible_in_tree'] });
-if (page?.nodes[0].visible_in_tree) console.log(page.nodes[0].text, page.nodes[0].path);
+const page = await session.scene?.query({ class: 'Button', include: ['text', 'visibleInTree'] });
+if (page?.nodes[0].visibleInTree) console.log(page.nodes[0].text, page.nodes[0].path);
 // @ts-expect-error no default address
 await open();
 const play = defineGame({

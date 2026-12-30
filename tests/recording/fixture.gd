@@ -106,7 +106,7 @@ func _interrupt_recording() -> void:
 				"phase": "signal",
 				"source": self,
 				"signal": "measured",
-				"max_samples": 1,
+				"maxSamples": 1,
 			}
 		)
 

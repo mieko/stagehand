@@ -356,12 +356,6 @@ function nativeObject(target) {
   return target;
 }
 
-function budgets({ maxSimulationSeconds, maxWallMs, ...params }) {
-  if (maxSimulationSeconds !== undefined) params.max_simulation_seconds = maxSimulationSeconds;
-  if (maxWallMs !== undefined) params.max_wall_ms = maxWallMs;
-  return params;
-}
-
 async function controlledAction(remote, method, params) {
   const ticket = await remote.start(method, params);
   const action = ticket.id;
@@ -374,7 +368,7 @@ async function controlledAction(remote, method, params) {
 
 export class Input extends RemoteService {
   tap(input) {
-    return this.sequence({ ticks: 1, events: [{ at_tick: 0, pressed: true, input }] });
+    return this.sequence({ ticks: 1, events: [{ atTick: 0, pressed: true, input }] });
   }
 
   async startSequence(params) {
@@ -382,11 +376,11 @@ export class Input extends RemoteService {
   }
 
   async startMouseMove(params) {
-    return controlledAction(this, 'move_mouse_to', params);
+    return controlledAction(this, 'moveMouseTo', params);
   }
 
   async startHoldUntil(params) {
-    return controlledAction(this, 'hold_until', budgets(params));
+    return controlledAction(this, 'holdUntil', params);
   }
 
   async sequence(params) {
@@ -399,10 +393,6 @@ export class Input extends RemoteService {
 
   async holdUntil(params) {
     return (await this.startHoldUntil(params)).finished;
-  }
-
-  moveMouse(params) {
-    return this.invoke('move_mouse', params);
   }
 }
 
@@ -423,7 +413,7 @@ export class Screen extends RemoteService {
   }
 
   async #capture(params) {
-    const { base64, byte_length: length, ...info } = await this.invoke('capture', params);
+    const { base64, byteLength: length, ...info } = await this.invoke('capture', params);
     if (base64 !== undefined) {
       return { ...info, image: Buffer.from(base64, 'base64') };
     }
@@ -435,18 +425,18 @@ export class Screen extends RemoteService {
     const chunks = [];
     let offset = 0;
     while (offset < length) {
-      const page = await this.invoke('capture_chunk', { capture: info.capture, offset });
+      const page = await this.invoke('captureChunk', { capture: info.capture, offset });
       const chunk = Buffer.from(page.base64, 'base64');
       if (
         chunk.length === 0 ||
-        page.next_offset !== offset + chunk.length ||
-        page.next_offset > length
+        page.nextOffset !== offset + chunk.length ||
+        page.nextOffset > length
       ) {
         throw new Error('Invalid screenshot chunk');
       }
 
       chunks.push(chunk);
-      offset = page.next_offset;
+      offset = page.nextOffset;
     }
 
     return { ...info, image: Buffer.concat(chunks, length) };
@@ -488,7 +478,7 @@ const tools = {
   script: [RemoteService, ['evaluate']],
   recorder: [RemoteService, ['record', 'stop', 'read', 'discard', 'inspect']],
   conditions: [RemoteService, ['status', 'cancel']],
-  input: [Input, ['actions', 'click', 'press', 'release', 'scroll', 'status', 'cancel']],
+  input: [Input, ['actions', 'click', 'press', 'release', 'moveMouse', 'scroll', 'status', 'cancel']],
   screen: [Screen, ['viewports', 'dimensions']],
 };
 
@@ -499,7 +489,7 @@ function tool(client, { label, id, operations }) {
   for (const name of shortcuts) {
     if (operations.includes(name)) service[name] = (params) => service.invoke(name, params);
   }
-  if (label === 'input' && !operations.includes('hold_until')) {
+  if (label === 'input' && !operations.includes('holdUntil')) {
     service.holdUntil = service.startHoldUntil = undefined;
   }
   return service;
@@ -531,15 +521,15 @@ function metadata(value) {
 }
 
 function normalizeOperationInfo(descriptor) {
-  const info = descriptor.operation_info;
+  const info = descriptor.operationInfo;
   if (!info) return;
 
-  descriptor.operation_info = metadata(info);
+  descriptor.operationInfo = metadata(info);
   for (const name of descriptor.operations) {
-    if (!Object.hasOwn(descriptor.operation_info, name)) continue;
+    if (!Object.hasOwn(descriptor.operationInfo, name)) continue;
 
-    const details = metadata(descriptor.operation_info[name]);
-    descriptor.operation_info[name] = details;
+    const details = metadata(descriptor.operationInfo[name]);
+    descriptor.operationInfo[name] = details;
     if (!details?.signature) continue;
 
     const spec = metadata(details.signature);
@@ -588,7 +578,7 @@ export function isSpectator({ contract, version }) {
 
 // Shared with the opt-in declaration writer. null denotes a payload operation.
 export function serviceMethods(descriptor) {
-  const info = descriptor.operation_info ?? {};
+  const info = descriptor.operationInfo ?? {};
   const methods = Object.create(null);
   for (const name of [...descriptor.operations].sort()) {
     if ((name === 'spectate' || name === 'spectateOnce') && isSpectator(descriptor)) continue;
@@ -930,7 +920,7 @@ export class StagehandClient extends EventEmitter {
 
   async startWaitUntil(params) {
     if (!this.conditions) throw new Error('Conditions unavailable');
-    return controlledAction(this.conditions, 'wait_until', budgets(params));
+    return controlledAction(this.conditions, 'waitUntil', params);
   }
 
   async waitUntil(params) {

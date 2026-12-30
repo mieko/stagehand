@@ -24,7 +24,7 @@ func _ready() -> void:
 		"conditions",
 		self,
 		{
-			"operations": { "wait_until": wait_until, "cancel": cancel, "status": status },
+			"operations": { "waitUntil": wait_until, "cancel": cancel, "status": status },
 			"observe": _predicates.describe,
 			"events": ["completed"],
 		},
@@ -121,8 +121,8 @@ func _finish(peer: WebSocket, outcome: String, reason: String, error: Failure = 
 		"status": outcome,
 		"reason": reason,
 		"condition": wait.condition,
-		"simulation_seconds": wait.seconds,
-		"wall_ms": Time.get_ticks_msec() - wait.start,
+		"simulationSeconds": wait.seconds,
+		"wallMs": Time.get_ticks_msec() - wait.start,
 	}
 	if error != null:
 		result["error"] = { "code": error.code, "message": error.message }

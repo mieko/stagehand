@@ -104,11 +104,11 @@ test('reserved and codec names, unlisted methods and public descriptor mutation'
   assert.equal(game.service('Private'), undefined);
   assert.equal(await view.$dictionary('live'), 'live');
   assert.equal(await inventory.noArgs(), true);
-  const info = game.session.services[0].operation_info;
+  const info = game.session.services[0].operationInfo;
   info.equip.signature.parameters.reverse();
   assert.equal(await inventory.equip(2, 'sword'), true);
   assert.equal(
-    (await inventory.describe()).operation_info.equip.signature.parameters[0].name,
+    (await inventory.describe()).operationInfo.equip.signature.parameters[0].name,
     'slot',
   );
   assert.equal(await inventory.equip(2, 'sword'), true);
@@ -158,7 +158,7 @@ test('a typed lookup checks each instance, and changed metadata cannot reorder a
     contract: 'Grid',
     version: '1',
     operations: ['place'],
-    operation_info: { place: info },
+    operationInfo: { place: info },
   };
   const client = new StagehandClient(socket, {
     services: {
@@ -166,7 +166,7 @@ test('a typed lookup checks each instance, and changed metadata cannot reorder a
     },
   });
   const reversed = structuredClone(d);
-  reversed.operation_info.place.signature.parameters.reverse();
+  reversed.operationInfo.place.signature.parameters.reverse();
   notify('services.added', d);
   const initial = client.services.Map;
   assert.equal(initial, client.service('Map'));
@@ -179,7 +179,7 @@ test('a typed lookup checks each instance, and changed metadata cannot reorder a
     reversed,
     { ...d, operations: [] },
     { ...d, version: '2' },
-    { ...d, operation_info: { place: { signature: {} } } },
+    { ...d, operationInfo: { place: { signature: {} } } },
   ].entries()) {
     const id = String(index);
     notify('services.added', { ...desc, id });
@@ -219,12 +219,12 @@ test('manual signatures survive Godot dot assignment and StringName keys', async
     await inventory.describe(),
   ]) {
     assert.deepEqual(
-      descriptor.operation_info.assigned.signature,
-      descriptor.operation_info.signed.signature,
+      descriptor.operationInfo.assigned.signature,
+      descriptor.operationInfo.signed.signature,
     );
     assert.deepEqual(
-      descriptor.operation_info.named.signature,
-      descriptor.operation_info.signed.signature,
+      descriptor.operationInfo.named.signature,
+      descriptor.operationInfo.signed.signature,
     );
     const methods = serviceMethods(descriptor);
     assert.deepEqual(methods.assigned, methods.signed);

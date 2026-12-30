@@ -25,10 +25,10 @@ func runtime_observation() -> Dictionary:
 
 	return {
 		"engine": engine,
-		"save_directory": OS.get_user_data_dir(),
+		"saveDirectory": OS.get_user_data_dir(),
 		"paused": bridge.get_tree().paused,
-		"physics_ticks_per_second": Engine.physics_ticks_per_second,
-		"time_scale": Engine.time_scale,
-		"current_scene": bridge.get_tree().current_scene,
-		"display_server": DisplayServer.get_name(),
+		"physicsTicksPerSecond": Engine.physics_ticks_per_second,
+		"timeScale": Engine.time_scale,
+		"currentScene": bridge.get_tree().current_scene,
+		"displayServer": DisplayServer.get_name(),
 	}

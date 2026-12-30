@@ -24,19 +24,19 @@ func describe() -> Dictionary:
 
 
 func prepare(params: Dictionary) -> Variant:
-	var limit: Variant = params.get("max_simulation_seconds")
-	var budget: Variant = params.get("max_wall_ms", 10000)
+	var limit: Variant = params.get("maxSimulationSeconds")
+	var budget: Variant = params.get("maxWallMs", 10000)
 	if not (limit is float or limit is int) or not is_finite(limit) or limit <= 0:
 		return Failure.new(
 			Failure.INVALID_PARAMS,
-			"max_simulation_seconds must be positive and finite",
+			"maxSimulationSeconds must be positive and finite",
 		)
 
 	if (
 		not (budget is float or budget is int)
 		or not is_finite(budget) or budget < 1 or budget > 60000
 	):
-		return Failure.new(Failure.INVALID_PARAMS, "max_wall_ms must be in 1..60000")
+		return Failure.new(Failure.INVALID_PARAMS, "maxWallMs must be in 1..60000")
 
 	var evaluate: Variant = _bind(params)
 	if evaluate is Failure:
@@ -147,7 +147,7 @@ func sample(evaluate: Callable, seconds: float) -> Variant:
 		"value": value,
 		"clock": _bridge.clock(),
 		"phase": "physics_before",
-		"simulation_seconds": seconds,
+		"simulationSeconds": seconds,
 	}
 
 

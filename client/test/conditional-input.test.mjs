@@ -61,21 +61,21 @@ after(async () => {
 test('plan validation finishes before input is delivered or existing holds change', async () => {
   const invalidInput = {action: 'missing_action'};
   const events = [
-    {at_tick: 0, pressed: true, input: forward},
-    {at_tick: 1, pressed: true, input: invalidInput},
+    {atTick: 0, pressed: true, input: forward},
+    {atTick: 1, pressed: true, input: invalidInput},
   ];
   const predicate = gdPredicate('false');
   const requests = [
     ['sequence', {ticks: 2, events}],
-    ['hold_until', {
+    ['holdUntil', {
       ...predicate,
       hold: [forward, invalidInput],
-      max_simulation_seconds: 1,
+      maxSimulationSeconds: 1,
     }],
-    ['hold_until', {
+    ['holdUntil', {
       ...predicate,
       hold: [forward],
-      max_simulation_seconds: 1,
+      maxSimulationSeconds: 1,
       response: {ticks: 2, events},
     }],
   ];
@@ -88,8 +88,8 @@ test('plan validation finishes before input is delivered or existing holds chang
       await assert.rejects(input.invoke(operation, params), {code: -32602});
 
       const {value: state} = await input.observe();
-      assert.equal(state.active_action, null);
-      assert.deepEqual(state.held_inputs, ['action:jump']);
+      assert.equal(state.activeAction, null);
+      assert.deepEqual(state.heldInputs, ['action:jump']);
       assert.equal(await scene.get('forward_held'), false);
       assert.equal(await scene.get('event_count'), eventsBefore);
     }
@@ -110,7 +110,7 @@ func evaluate(_bindings: Dictionary) -> Dictionary:
     return {"matched": true, "value": value}
 `;
 
-  const action = await input.startHoldUntil({source, hold: [forward], max_simulation_seconds: 1});
+  const action = await input.startHoldUntil({source, hold: [forward], maxSimulationSeconds: 1});
   let result;
   let timer;
 
@@ -152,7 +152,7 @@ func evaluate(_bindings: Dictionary) -> Dictionary:
 
     try {
       const action = await control.startHoldUntil({
-        source, hold: [forward], max_simulation_seconds: 1,
+        source, hold: [forward], maxSimulationSeconds: 1,
       });
       const result = await action.finished;
 
@@ -180,7 +180,7 @@ test('a local position predicate releases held input before the next movement ti
       capsule, limit: height + 0.08,
     }),
     hold: [{key: 'W', physical: true}],
-    max_simulation_seconds: 1,
+    maxSimulationSeconds: 1,
   });
 
   assert.equal(result.status, 'completed');
@@ -188,9 +188,9 @@ test('a local position predicate releases held input before the next movement ti
   assert.equal(result.condition.matched, true);
   assert.ok(result.condition.value >= height + 0.08);
   assert.equal(result.condition.phase, 'physics_before');
-  assert.equal(result.applied_ticks, (await scene.get('input_ticks')) - before);
-  assert.equal(result.inputs_released, true);
-  assert.deepEqual(result.input.held_inputs, []);
+  assert.equal(result.appliedTicks, (await scene.get('input_ticks')) - before);
+  assert.equal(result.inputsReleased, true);
+  assert.deepEqual(result.input.heldInputs, []);
 });
 
 test('an immediate match skips W and gives the response its full intervals', async () => {
@@ -199,30 +199,30 @@ test('an immediate match skips W and gives the response its full intervals', asy
   const result = await input.holdUntil({
     ...gdPredicate('true'),
     hold: [forward],
-    max_simulation_seconds: 1,
-    response: {ticks: 1, events: [{at_tick: 0, pressed: true, input: backward}]},
+    maxSimulationSeconds: 1,
+    response: {ticks: 1, events: [{atTick: 0, pressed: true, input: backward}]},
   });
 
   assert.equal((await scene.get('input_ticks')) - forwardBefore, 0);
   assert.equal((await scene.get('back_ticks')) - backBefore, 1);
-  assert.equal(result.response_started, true);
-  assert.equal(result.response_ticks, 1);
-  assert.equal(result.condition.simulation_seconds, 0);
-  assert.equal(result.finished_tick, result.condition.clock.physics_tick + 1);
+  assert.equal(result.responseStarted, true);
+  assert.equal(result.responseTicks, 1);
+  assert.equal(result.condition.simulationSeconds, 0);
+  assert.equal(result.finishedTick, result.condition.clock.physicsTick + 1);
 });
 
 test('false predicates finish at the simulation bound with their last observation', async () => {
   const result = await input.holdUntil({
     ...gdPredicate({value: 'capsule.position.y', matched: 'false'}, {capsule}),
     hold: [forward],
-    max_simulation_seconds: 0.05,
+    maxSimulationSeconds: 0.05,
   });
 
   assert.equal(result.status, 'completed');
   assert.equal(result.reason, 'simulation_time_limit');
   assert.equal(result.condition.matched, false);
-  assert.ok(result.condition.simulation_seconds >= 0.05);
-  assert.equal(result.response_started, false);
+  assert.ok(result.condition.simulationSeconds >= 0.05);
+  assert.equal(result.responseStarted, false);
 });
 
 test('invalid predicate results release input after a real held interval', async () => {
@@ -230,14 +230,14 @@ test('invalid predicate results release input after a real held interval', async
   const result = await input.holdUntil({
     ...gdPredicate('false if fixture.input_ticks == before else 1', {fixture: scene, before}),
     hold: [forward],
-    max_simulation_seconds: 1,
+    maxSimulationSeconds: 1,
   });
 
   assert.equal(result.status, 'failed');
   assert.equal(result.reason, 'predicate_failed');
   assert.match(result.error.message, /matched/);
   assert.equal((await scene.get('input_ticks')) - before, 1);
-  assert.deepEqual(result.input.held_inputs, []);
+  assert.deepEqual(result.input.heldInputs, []);
 });
 
 test('cancellation retains the last exact observation after the game mutates it', async () => {
@@ -251,7 +251,7 @@ func evaluate(bindings: Dictionary) -> Dictionary:
     return {"matched": false, "value": observed}
 `;
   const action = await input.startHoldUntil({
-    source, bindings: {scene}, hold: [forward], max_simulation_seconds: 3,
+    source, bindings: {scene}, hold: [forward], maxSimulationSeconds: 3,
   });
 
   await physicsFrames();
@@ -270,7 +270,7 @@ func evaluate(bindings: Dictionary) -> Dictionary:
     assert.equal(result.condition.value[0].packed.type, 'PackedInt32Array');
     assert.deepEqual(result.condition.value[0].packed.args, [1]);
     assert.equal(result.condition.value[0].nested[0].x, 2);
-    assert.deepEqual(result.input.held_inputs, []);
+    assert.deepEqual(result.input.heldInputs, []);
   } finally {
     await nativeTree.set('paused', false);
     await scene.call('remove_meta', 'observed');
@@ -282,13 +282,13 @@ test('paused operations keep wall cleanup live without sampling a predicate', as
 
   try {
     const result = await input.holdUntil({
-      ...gdPredicate('false'), hold: [forward], max_simulation_seconds: 1, max_wall_ms: 70,
+      ...gdPredicate('false'), hold: [forward], maxSimulationSeconds: 1, maxWallMs: 70,
     });
 
     assert.equal(result.reason, 'wall_time_budget');
     assert.equal(result.condition, null);
-    assert.equal(result.applied_ticks, 0);
-    assert.deepEqual(result.input.held_inputs, []);
+    assert.equal(result.appliedTicks, 0);
+    assert.deepEqual(result.input.heldInputs, []);
   } finally {
     await nativeTree.set('paused', false);
   }
@@ -304,13 +304,13 @@ func evaluate(_bindings: Dictionary) -> Dictionary:
     return {"matched": true, "value": 1}
 `;
   const result = await input.holdUntil({
-    source, hold: [forward], max_simulation_seconds: 1, max_wall_ms: 100,
-    response: {ticks: 1, events: [{at_tick: 0, pressed: true, input: backward}]},
+    source, hold: [forward], maxSimulationSeconds: 1, maxWallMs: 100,
+    response: {ticks: 1, events: [{atTick: 0, pressed: true, input: backward}]},
   });
 
   assert.equal(result.reason, 'wall_time_budget');
   assert.equal(result.condition.matched, true);
-  assert.equal(result.response_started, false);
+  assert.equal(result.responseStarted, false);
   assert.equal((await scene.get('back_ticks')) - before, 0);
 });
 
@@ -329,7 +329,7 @@ func evaluate(bindings: Dictionary) -> Dictionary:
 `;
   const node = await evaluate('    return Node3D.new()');
   const result = await input.holdUntil({
-    source, bindings: {target: node}, hold: [forward], max_simulation_seconds: 1,
+    source, bindings: {target: node}, hold: [forward], maxSimulationSeconds: 1,
   });
 
   assert.equal(result.reason, 'condition_matched');
@@ -342,7 +342,7 @@ test('unsupported terminal values produce a failure completion', async () => {
 func evaluate(_bindings: Dictionary) -> Dictionary:
     return {"matched": true, "value": evaluate}
 `;
-  const result = await input.holdUntil({source, hold: [forward], max_simulation_seconds: 1});
+  const result = await input.holdUntil({source, hold: [forward], maxSimulationSeconds: 1});
 
   assert.equal(result.status, 'failed');
   assert.equal(result.reason, 'unsupported_result');
@@ -352,7 +352,7 @@ func evaluate(_bindings: Dictionary) -> Dictionary:
 
 test('terminal input delivery cannot recursively cancel or start another action', async () => {
   const action = await input.startHoldUntil({
-    ...gdPredicate('false'), hold: [forward], max_simulation_seconds: 3,
+    ...gdPredicate('false'), hold: [forward], maxSimulationSeconds: 3,
   });
 
   await physicsFrames();
@@ -364,7 +364,7 @@ test('terminal input delivery cannot recursively cancel or start another action'
   assert.equal(result.status, 'cancelled');
   assert.equal(reentry.cancel_status, 'running');
   assert.equal(reentry.start_error, -32030);
-  assert.deepEqual(result.input.held_inputs, []);
+  assert.deepEqual(result.input.heldInputs, []);
 
   assert.equal((await input.sequence({ticks: 1})).status, 'completed');
 });
@@ -376,7 +376,7 @@ test('a standalone event cannot clear ownership of a reentrantly started sequenc
   const result = await input.invoke('cancel', {action});
 
   assert.equal(result.status, 'cancelled');
-  assert.deepEqual(result.input.held_inputs, []);
+  assert.deepEqual(result.input.heldInputs, []);
 });
 
 test('a response tick is counted even when its simulation delta is zero', async () => {
@@ -384,14 +384,14 @@ test('a response tick is counted even when its simulation delta is zero', async 
 
   try {
     const result = await input.holdUntil({
-      ...gdPredicate('true'), hold: [forward], max_simulation_seconds: 1,
-      response: {ticks: 1, events: [{at_tick: 0, pressed: true, input: backward}]},
-      max_wall_ms: 250,
+      ...gdPredicate('true'), hold: [forward], maxSimulationSeconds: 1,
+      response: {ticks: 1, events: [{atTick: 0, pressed: true, input: backward}]},
+      maxWallMs: 250,
     });
 
     assert.equal(result.reason, 'condition_matched');
-    assert.equal(result.response_ticks, 1);
-    assert.equal(result.simulation_seconds, 0);
+    assert.equal(result.responseTicks, 1);
+    assert.equal(result.simulationSeconds, 0);
   } finally {
     await evaluate('    Engine.time_scale = 1\n    return null');
   }
@@ -411,10 +411,10 @@ func evaluate(_bindings: Dictionary) -> Dictionary:
   const rate = await evaluate('    return Engine.physics_ticks_per_second');
 
   try {
-    const result = await input.holdUntil({source, hold: [forward], max_simulation_seconds: 1});
+    const result = await input.holdUntil({source, hold: [forward], maxSimulationSeconds: 1});
 
     assert.equal(result.condition.value, 2);
-    assert.ok(Math.abs(result.condition.simulation_seconds - 1 / rate) < 1e-8);
+    assert.ok(Math.abs(result.condition.simulationSeconds - 1 / rate) < 1e-8);
   } finally {
     await evaluate('    Engine.time_scale = 1\n    return null');
   }
@@ -431,12 +431,12 @@ func evaluate(bindings: Dictionary) -> Dictionary:
 
   try {
     const result = await input.holdUntil({
-      source, bindings: {scene}, hold: [forward], max_simulation_seconds: 1, max_wall_ms: 100,
+      source, bindings: {scene}, hold: [forward], maxSimulationSeconds: 1, maxWallMs: 100,
     });
 
     assert.equal(result.reason, 'wall_time_budget');
-    assert.equal(result.applied_ticks, 1);
-    assert.ok(Math.abs(result.simulation_seconds - 1 / rate) < 1e-8);
+    assert.equal(result.appliedTicks, 1);
+    assert.ok(Math.abs(result.simulationSeconds - 1 / rate) < 1e-8);
   } finally {
     await nativeTree.set('paused', false);
   }
@@ -449,22 +449,22 @@ test('a non-immediate reversal releases W and starts S at the trigger boundary',
     ...gdPredicate({value: 'fixture.input_ticks', matched: 'value >= limit'}, {
       fixture: scene, limit: before + 2,
     }),
-    hold: [forward], max_simulation_seconds: 1,
-    response: {ticks: 3, events: [{at_tick: 0, pressed: true, input: backward}]},
+    hold: [forward], maxSimulationSeconds: 1,
+    response: {ticks: 3, events: [{atTick: 0, pressed: true, input: backward}]},
   });
 
   assert.equal((await scene.get('input_ticks')) - before, 2);
   assert.equal((await scene.get('back_ticks')) - backBefore, 3);
   assert.equal(result.condition.value, before + 2);
-  assert.equal(result.finished_tick, result.condition.clock.physics_tick + 3);
-  assert.equal(result.response_ticks, 3);
+  assert.equal(result.finishedTick, result.condition.clock.physicsTick + 3);
+  assert.equal(result.responseTicks, 3);
 });
 
 test('disconnect cancels conditional work and releases the departing writer holds', async () => {
   const driver = await connect(fixture.connectionUrl);
   const control = driver.input;
   const action = await control.startHoldUntil({
-    ...gdPredicate('false'), hold: [forward], max_simulation_seconds: 3,
+    ...gdPredicate('false'), hold: [forward], maxSimulationSeconds: 3,
   });
   let resolve;
   const completed = new Promise((done) => { resolve = done; });
@@ -480,7 +480,7 @@ test('disconnect cancels conditional work and releases the departing writer hold
 
     assert.equal(result.reason, 'connection_closed');
     assert.equal(result.status, 'cancelled');
-    assert.deepEqual(result.input.held_inputs, []);
+    assert.deepEqual(result.input.heldInputs, []);
   } finally {
     driver.close();
     await stop();
@@ -516,8 +516,8 @@ func evaluate(bindings: Dictionary) -> Dictionary:
     return {"matched": visits == 2, "value": visits}
 `;
     const action = await control.startHoldUntil({
-      source, bindings: {scene: target}, hold: [forward], max_simulation_seconds: 1,
-      response: {ticks: 1, events: [{at_tick: 0, pressed: true, input: backward}]},
+      source, bindings: {scene: target}, hold: [forward], maxSimulationSeconds: 1,
+      response: {ticks: 1, events: [{atTick: 0, pressed: true, input: backward}]},
     });
 
     // A known cancellation can arrive before the close frame; otherwise the outcome is unknown.
@@ -526,7 +526,7 @@ func evaluate(bindings: Dictionary) -> Dictionary:
     if (outcome.result) {
       assert.equal(outcome.result.status, 'cancelled');
       assert.equal(outcome.result.reason, 'connection_closed');
-      assert.equal(outcome.result.response_started, false);
+      assert.equal(outcome.result.responseStarted, false);
     } else {
       assert.match(outcome.error.message, /connection closed/);
     }
@@ -547,7 +547,7 @@ test('constructor-side shutdown cannot admit work for the departed peer', async 
     const control = driver.input;
 
     await assert.rejects(control.startHoldUntil({
-      source: shutdownEvaluator, hold: [forward], max_simulation_seconds: 1,
+      source: shutdownEvaluator, hold: [forward], maxSimulationSeconds: 1,
     }), /connection closed/);
 
     const output = await isolated.waitForOutput(/FIXTURE_INPUT_REPORT/);
@@ -582,9 +582,9 @@ test('shutdown inside a raw RPC batch retires the remaining batch items', async 
         jsonrpc: '2.0', id: 'stop', method: 'service.invoke',
         params: {
           id: endpoint.id,
-          operation: 'hold_until',
+          operation: 'holdUntil',
           params: {
-            source: shutdownEvaluator, hold: [forward], max_simulation_seconds: 1,
+            source: shutdownEvaluator, hold: [forward], maxSimulationSeconds: 1,
           },
         },
       },

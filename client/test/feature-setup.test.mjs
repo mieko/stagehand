@@ -34,7 +34,7 @@ test('invalid feature setup installs nothing and can be corrected and retried', 
     assert.equal(corrected, OK);
     assert.equal(configured.configured, true);
     assert.deepEqual(configured.selected, ['input', 'script', 'conditions']);
-    assert.ok((await game.input.describe()).operations.includes('hold_until'));
+    assert.ok((await game.input.describe()).operations.includes('holdUntil'));
 
     const repeated = await setup.invoke('configure_features', { names: ['object.read'] });
 

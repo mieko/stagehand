@@ -201,7 +201,7 @@ func _prepare_track(spec: Variant, index: int) -> Variant:
 		return _bridge.fail(Failure.INVALID_PARAMS, "Track labels must be at most 128 characters")
 
 	var metadata: Dictionary = reader.metadata.duplicate()
-	metadata.merge({ "index": index, "label": label, "initial_type": type_string(typeof(value)) })
+	metadata.merge({ "index": index, "label": label, "initialType": type_string(typeof(value)) })
 
 	return { &"target": reader.target, &"reader": reader, &"metadata": metadata }
 
@@ -218,9 +218,9 @@ func inspect(params: Dictionary) -> Variant:
 
 func _prepare_timing(params: Dictionary) -> Variant:
 	var phase_name: Variant = params.get("phase", "physics")
-	var count: Variant = params.get("max_samples", 3600)
-	var seconds: Variant = params.get("max_seconds", 60)
-	var resolution: Variant = params.get("every_n", 1)
+	var count: Variant = params.get("maxSamples", 3600)
+	var seconds: Variant = params.get("maxSeconds", 60)
+	var resolution: Variant = params.get("everyN", 1)
 	if not (phase_name is String or phase_name is StringName):
 		return _bridge.fail(Failure.INVALID_PARAMS, "Expected physics, process or signal phase")
 
@@ -231,11 +231,11 @@ func _prepare_timing(params: Dictionary) -> Variant:
 	if not _integer_in(count, 1, MAX_SAMPLES) or not _number_in(seconds, 0.001, 600):
 		return _bridge.fail(
 			Failure.INVALID_PARAMS,
-			"Expected max_samples 1..10000 and max_seconds 0.001..600",
+			"Expected maxSamples 1..10000 and maxSeconds 0.001..600",
 		)
 
 	if not _integer_in(resolution, 1, 10000):
-		return _bridge.fail(Failure.INVALID_PARAMS, "Expected every_n in 1..10000")
+		return _bridge.fail(Failure.INVALID_PARAMS, "Expected everyN in 1..10000")
 
 	var sampling: Variant = (
 		_signal_source(params)
@@ -404,17 +404,17 @@ func status() -> Dictionary:
 		),
 		"count": _buffer.count if _buffer != null else 0,
 		"bytes": _buffer.bytes if _buffer != null else 0,
-		"byte_accounting": "conservative_wire_bound",
-		"every_n": _every_n,
+		"byteAccounting": "conservative_wire_bound",
+		"everyN": _every_n,
 		"callbacks": _callbacks,
-		"max_bytes": MAX_BYTES,
-		"max_sample_bytes": MAX_SAMPLE_BYTES,
-		"page_size": PAGE_SIZE,
-		"max_samples": _sample_limit,
-		"max_seconds": _duration_usec / 1000000.0,
-		"started_usec": _started_usec,
-		"stopped_usec": _stopped_usec,
-		"stop_reason": STOP_REASON_NAMES[_stop_reason],
+		"maxBytes": MAX_BYTES,
+		"maxSampleBytes": MAX_SAMPLE_BYTES,
+		"pageSize": PAGE_SIZE,
+		"maxSamples": _sample_limit,
+		"maxSeconds": _duration_usec / 1000000.0,
+		"startedUsec": _started_usec,
+		"stoppedUsec": _stopped_usec,
+		"stopReason": STOP_REASON_NAMES[_stop_reason],
 		"error": _error,
 	}
 
@@ -468,12 +468,7 @@ func read(params: Dictionary) -> Variant:
 	var rows: Array = _buffer.rows(int(offset), end) if _buffer != null else []
 	var page: Dictionary = _codec.decode(_codec.encode({ "samples": rows }))
 
-	return {
-		"status": status(),
-		"offset": int(offset),
-		"next_offset": end,
-		"samples": page.samples,
-	}
+	return { "status": status(), "offset": int(offset), "nextOffset": end, "samples": page.samples }
 
 
 func discard(_params: Dictionary = { }) -> Variant:

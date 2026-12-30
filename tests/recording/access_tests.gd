@@ -59,7 +59,7 @@ func _test_properties_and_indexing() -> void:
 	var plain := { "object": _fixture, "property": "global_transform" }
 	var indexed := { "object": _fixture, "indexed": "global_transform:origin" }
 
-	_start([plain, indexed], { "max_samples": 1 })
+	_start([plain, indexed], { "maxSamples": 1 })
 	_fixture.measured.emit()
 
 	var row: Dictionary = _recorder.read({ }).samples[0]
@@ -87,7 +87,7 @@ func _test_properties_and_indexing() -> void:
 func _test_arguments_and_resolution() -> void:
 	var spec := { "object": _fixture, "method": "read_counter", "args": [2] }
 
-	_start([spec], { "every_n": 3, "max_samples": 3 })
+	_start([spec], { "everyN": 3, "maxSamples": 3 })
 
 	var reads: int = _fixture.sample_reads
 
@@ -111,10 +111,7 @@ func _test_arguments_and_resolution() -> void:
 
 	var nested := { "nested": { "number": 8 } }
 
-	_start(
-		[{ "object": _fixture, "method": "read_number", "args": [nested] }],
-		{ "max_samples": 1 },
-	)
+	_start([{ "object": _fixture, "method": "read_number", "args": [nested] }], { "maxSamples": 1 })
 	nested.nested.number = 27
 	_fixture.measured.emit()
 
@@ -148,7 +145,7 @@ func _test_typed_arguments() -> void:
 		"Typed dictionary arguments must reach their native getter",
 	)
 
-	_start([array_spec, dictionary_spec, packed_spec], { "max_samples": 1 })
+	_start([array_spec, dictionary_spec, packed_spec], { "maxSamples": 1 })
 
 	numbers[0] = 90
 	totals.first = 90
@@ -219,7 +216,7 @@ func _test_method_replacement() -> void:
 	_fixture.measured.emit()
 
 	_check(
-		_recorder.status().stop_reason == "track_error" and _recorder.status().count == 1,
+		_recorder.status().stopReason == "track_error" and _recorder.status().count == 1,
 		"Script changes must revalidate methods and preserve the completed prefix",
 	)
 
@@ -238,7 +235,7 @@ func _test_target_and_path_loss() -> void:
 		"Bound methods must not keep RefCounted targets alive",
 	)
 
-	_check(_recorder.status().stop_reason == "track_error", "Lost method targets must stop visibly")
+	_check(_recorder.status().stopReason == "track_error", "Lost method targets must stop visibly")
 
 	_fixture.payload = { "nested": { "number": 8 } }
 
@@ -249,7 +246,7 @@ func _test_target_and_path_loss() -> void:
 	_fixture.measured.emit()
 
 	_check(
-		_recorder.status().count == 1 and _recorder.status().stop_reason == "track_error",
+		_recorder.status().count == 1 and _recorder.status().stopReason == "track_error",
 		"A disappearing indexed leaf must not become a plausible null sample",
 	)
 
@@ -313,7 +310,7 @@ func _test_animation_parameters() -> void:
 
 	var spec := { "object": first, "property": "parameters/blend_position" }
 
-	_start([spec], { "max_samples": 1 })
+	_start([spec], { "maxSamples": 1 })
 	_fixture.measured.emit()
 
 	_check(
@@ -333,7 +330,7 @@ func _test_animation_parameters() -> void:
 	_fixture.measured.emit()
 
 	_check(
-		_recorder.status().stop_reason == "track_error" and _recorder.status().count == 1,
+		_recorder.status().stopReason == "track_error" and _recorder.status().count == 1,
 		"A lazily removed AnimationTree parameter must not append a stale or null value",
 	)
 
@@ -358,7 +355,7 @@ func _test_completed_pose() -> void:
 			inspected.append(_recorder.inspect(spec).value),
 	)
 
-	_start([spec], { "source": skeleton, "signal": "skeleton_updated", "max_samples": 1 })
+	_start([spec], { "source": skeleton, "signal": "skeleton_updated", "maxSamples": 1 })
 
 	for frame: int in 30:
 		if _recorder.status().state == "stopped":

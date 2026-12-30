@@ -158,7 +158,7 @@ test('Input can be selected independently without enabling Script', async () => 
 
     const input = connection.input;
 
-    assert.ok(!(await input.describe()).operations.includes('hold_until'));
+    assert.ok(!(await input.describe()).operations.includes('holdUntil'));
   } finally {
     connection.close();
     await ordinary.stop();

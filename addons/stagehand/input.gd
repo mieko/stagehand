@@ -34,15 +34,15 @@ func _ready() -> void:
 		"click": click,
 		"press": press,
 		"release": release,
-		"move_mouse": move_mouse,
+		"moveMouse": move_mouse,
 		"sequence": sequence,
-		"move_mouse_to": move_mouse_to,
+		"moveMouseTo": move_mouse_to,
 		"scroll": scroll,
 		"cancel": cancel,
 		"status": status,
 	}
 	if _predicates != null:
-		operations["hold_until"] = hold_until
+		operations["holdUntil"] = hold_until
 
 	_service = bridge.provide_tool(
 		"input",
@@ -69,10 +69,10 @@ func actions(_params: Dictionary) -> Dictionary:
 
 	return {
 		"actions": result,
-		"sequence_clock": "physics_ticks",
-		"mouse_move_clock": "wall_ms",
+		"sequenceClock": "physics_ticks",
+		"mouseMoveClock": "wall_ms",
 		"target": "main_window",
-		"absolute_cursor_polling": false,
+		"absoluteCursorPolling": false,
 		"scroll": "wheel_factors",
 		"gamepad": false,
 		"touch": false,
@@ -170,7 +170,7 @@ func _standalone(params: Dictionary, down: bool) -> Variant:
 	_device.apply(entry, down, _manual)
 	_release_writer_if_idle()
 
-	return { "input": entry.id, "held": down, "physics_tick": Engine.get_physics_frames() }
+	return { "input": entry.id, "held": down, "physicsTick": Engine.get_physics_frames() }
 
 
 func move_mouse(params: Dictionary) -> Variant:
@@ -193,8 +193,8 @@ func move_mouse(params: Dictionary) -> Variant:
 
 	return {
 		"delivered": true,
-		"physical_cursor_moved": false,
-		"physics_tick": Engine.get_physics_frames(),
+		"physicalCursorMoved": false,
+		"physicsTick": Engine.get_physics_frames(),
 	}
 
 
@@ -218,8 +218,8 @@ func scroll(params: Dictionary) -> Variant:
 
 	return {
 		"delivered": true,
-		"physical_cursor_moved": false,
-		"physics_tick": Engine.get_physics_frames(),
+		"physicalCursorMoved": false,
+		"physicsTick": Engine.get_physics_frames(),
 	}
 
 
@@ -506,12 +506,12 @@ func _finish(outcome: String, reason: String) -> void:
 		"kind": _operation.kind,
 		"status": outcome,
 		"reason": reason,
-		"applied_ticks": _operation.elapsed,
-		"started_tick": _operation.start_tick,
-		"finished_tick": Engine.get_physics_frames(),
-		"inputs_released": true,
-		"simulation_seconds": _operation.simulation_seconds,
-		"wall_ms": Time.get_ticks_msec() - _operation.wall_start,
+		"appliedTicks": _operation.elapsed,
+		"startedTick": _operation.start_tick,
+		"finishedTick": Engine.get_physics_frames(),
+		"inputsReleased": true,
+		"simulationSeconds": _operation.simulation_seconds,
+		"wallMs": Time.get_ticks_msec() - _operation.wall_start,
 	}
 
 	if _operation.kind == "mouse":
@@ -519,8 +519,8 @@ func _finish(outcome: String, reason: String) -> void:
 			{
 				"position": _operation.last_position,
 				"samples": _operation.samples,
-				"duration_ms": _operation.duration_ms,
-				"physical_cursor_moved": false,
+				"durationMs": _operation.duration_ms,
+				"physicalCursorMoved": false,
 			},
 		)
 
@@ -528,8 +528,8 @@ func _finish(outcome: String, reason: String) -> void:
 		_last_result.merge(
 			{
 				"condition": action.condition,
-				"response_started": action.response_started,
-				"response_ticks": action.response_ticks,
+				"responseStarted": action.response_started,
+				"responseTicks": action.response_ticks,
 			}
 		)
 		if action.has("error"):
@@ -558,11 +558,11 @@ func observe_input() -> Dictionary:
 			pressed.append({ "action": str(action), "strength": Input.get_action_strength(action) })
 
 	return {
-		"active_action": _operation.get("id"),
-		"synthetic_position": _device.cursor(),
-		"held_inputs": _manual.keys() + _held.keys(),
-		"pressed_actions": pressed,
-		"mouse_button_mask": Input.get_mouse_button_mask(),
+		"activeAction": _operation.get("id"),
+		"syntheticPosition": _device.cursor(),
+		"heldInputs": _manual.keys() + _held.keys(),
+		"pressedActions": pressed,
+		"mouseButtonMask": Input.get_mouse_button_mask(),
 	}
 
 
@@ -571,11 +571,11 @@ func status(params: Dictionary) -> Variant:
 		var result := {
 			"action": _operation.id,
 			"status": "running",
-			"applied_ticks": _operation.elapsed,
+			"appliedTicks": _operation.elapsed,
 		}
 		if _operation.kind == "hold_until":
-			result["response_started"] = _operation.response_started
-			result["response_ticks"] = _operation.response_ticks
+			result["responseStarted"] = _operation.response_started
+			result["responseTicks"] = _operation.response_ticks
 
 		return result
 

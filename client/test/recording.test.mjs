@@ -64,21 +64,24 @@ test('recorder retains aligned native pages after disconnect without a consumer 
       {object: scene, property: 'counter'},
       {object: scene, property: 'payload'},
     ],
-    phase: 'signal', source: scene, signal: 'measured', every_n: 2, max_samples: 70,
+    phase: 'signal', source: scene, signal: 'measured', everyN: 2, maxSamples: 70,
   });
   await scene.call('emit_samples', 140);
   const retained = (await reconnect()).recorder;
   const first = await retained.read();
-  const next = await retained.read({offset: first.next_offset});
+  const next = await retained.read({offset: first.nextOffset});
 
   assert.equal(first.status.count, 70);
-  assert.equal(first.status.stop_reason, 'sample_limit');
+  assert.equal(first.status.maxSamples, 70);
+  assert.equal(first.status.everyN, 2);
+  assert.ok(first.status.stoppedUsec >= first.status.startedUsec);
+  assert.equal(first.status.stopReason, 'sample_limit');
   assert.equal(first.status.callbacks, 139);
   assert.equal(first.status.tracks[0].property, 'counter');
   assert.equal(first.samples.length, 32);
   assert.deepEqual(first.samples.map(row => row.values[0]),
     Array.from({length: 32}, (_, index) => index * 2));
-  assert.equal(next.samples[0].callback_index, 64);
+  assert.equal(next.samples[0].callbackIndex, 64);
   assert.equal(first.samples[0].values[1].nested[0].type, 'Vector3');
   await retained.discard();
 });
@@ -88,7 +91,7 @@ test('bounded recorder pages transfer large native snapshots', async t => {
   await scene.set('payload', 'x'.repeat(60_000));
   await recorder.record({
     tracks: [{object: scene, property: 'payload'}],
-    phase: 'signal', source: scene, signal: 'measured', max_samples: 32,
+    phase: 'signal', source: scene, signal: 'measured', maxSamples: 32,
   });
   await scene.call('emit_samples', 32);
   const page = await recorder.read();
@@ -120,7 +123,7 @@ func evaluate(bindings: Dictionary) -> Dictionary:
       {object: scene, property: 'counter'},
       {source, bindings: {scene}, label: 'twice'},
     ],
-    phase: 'signal', source: scene, signal: 'measured', every_n: 2, max_samples: 3,
+    phase: 'signal', source: scene, signal: 'measured', everyN: 2, maxSamples: 3,
   });
   await scene.call('emit_samples', 6);
   const page = await recorder.read();
@@ -197,12 +200,12 @@ func evaluate(bindings: Dictionary) -> Vector3:
 `, bindings: {skeleton}, label: 'world bone position'},
       ],
       phase: 'signal', source: skeleton, signal: 'skeleton_updated',
-      max_samples: 1, max_seconds: 1,
+      maxSamples: 1, maxSeconds: 1,
     });
     await finished;
     const page = await recorder.read();
 
-    assert.equal(page.status.stop_reason, 'sample_limit');
+    assert.equal(page.status.stopReason, 'sample_limit');
     const [pose, position, world] = page.samples[0].values;
     assert.deepEqual(pose.args.slice(-3), [0, 4, 0]);
     assert.deepEqual(world.args, [position.args[0], position.args[1] + 4, position.args[2]]);
@@ -221,7 +224,7 @@ func evaluate(bindings: Dictionary) -> int:
         bindings.recorder.discard()
         bindings.recorder.start({
             "tracks": [{"object": bindings.scene, "property": "counter"}],
-            "phase": "signal", "source": bindings.scene, "signal": "measured", "max_samples": 1,
+            "phase": "signal", "source": bindings.scene, "signal": "measured", "maxSamples": 1,
         })
     return 99
 `;
@@ -249,12 +252,12 @@ func evaluate(bindings: Dictionary) -> int:
 `;
   await recorder.record({
     tracks: [{source, bindings: {recorder: await recorder.client.scene.one({ name: 'PropertyRecorder' }), scene}}],
-    phase: 'signal', source: scene, signal: 'measured', max_samples: 1,
+    phase: 'signal', source: scene, signal: 'measured', maxSamples: 1,
   });
   await scene.call('emit_signal', 'measured');
   const page = await recorder.read();
 
-  assert.equal(page.status.stop_reason, 'sample_limit');
+  assert.equal(page.status.stopReason, 'sample_limit');
   assert.deepEqual(page.samples[0].values, [-32602]);
 });
 
@@ -280,7 +283,7 @@ func _notification(what: int) -> void:
 `;
 
   await assert.rejects(recorder.record({
-    tracks: [{source, bindings: {recorder: await recorder.client.scene.one({ name: 'PropertyRecorder' }), scene}}], max_samples: 0,
+    tracks: [{source, bindings: {recorder: await recorder.client.scene.one({ name: 'PropertyRecorder' }), scene}}], maxSamples: 0,
   }), {code: -32602});
 
   assert.equal((await recorder.observe()).value.state, 'empty');
@@ -306,7 +309,7 @@ func evaluate(bindings: Dictionary) -> int:
   await scene.call('emit_signal', 'measured');
   const page = await recorder.read();
 
-  assert.equal(page.status.stop_reason, 'track_error');
+  assert.equal(page.status.stopReason, 'track_error');
   assert.equal(page.status.error.track, 0);
   assert.equal(page.status.count, 0);
   assert.deepEqual(page.samples, []);
@@ -345,7 +348,7 @@ func evaluate(bindings: Dictionary) -> int:
   assert.equal(await connections(), baseline);
 
   for (const params of [
-    {tracks: [track], max_samples: 0},
+    {tracks: [track], maxSamples: 0},
     {tracks: [{...track, label: 5}]},
     {tracks: [track, {object: scene, property: 'missing'}]},
   ]) {
@@ -381,7 +384,7 @@ func evaluate(bindings: Dictionary) -> bool:
 `;
   await recorder.record({
     tracks: [{source, bindings: {target}}],
-    phase: 'signal', source: scene, signal: 'measured', max_samples: 2,
+    phase: 'signal', source: scene, signal: 'measured', maxSamples: 2,
   });
   await scene.call('emit_signal', 'measured');
   const freed = await script.evaluate({source: `extends RefCounted
@@ -452,12 +455,12 @@ func _notification(what: int) -> void:
 `;
   await recorder.record({
     tracks: [{source, bindings: {recorder: await recorder.client.scene.one({ name: 'PropertyRecorder' }), scene}}],
-    phase: 'signal', source: scene, signal: 'measured', max_samples: 1,
+    phase: 'signal', source: scene, signal: 'measured', maxSamples: 1,
   });
   await scene.call('emit_signal', 'measured');
   const page = await recorder.read();
 
-  assert.equal(page.status.stop_reason, 'sample_limit');
+  assert.equal(page.status.stopReason, 'sample_limit');
   assert.deepEqual(page.samples.map(row => row.values), [[8]]);
   assert.equal(await scene.call('get_meta', 'cleanup_discard'), -32602);
   assert.equal(await scene.call('get_meta', 'cleanup_restart'), -32602);
@@ -486,7 +489,7 @@ func evaluate(bindings: Dictionary) -> Dictionary:
 `, bindings: {recorder: await game.scene.one({name: 'PropertyRecorder'})}});
 
   assert.equal(stopped.state, 'stopped');
-  assert.equal(stopped.stop_reason, 'endpoint_removed');
+  assert.equal(stopped.stopReason, 'endpoint_removed');
   assert.equal(stopped.count, 1);
   assert.equal(game.recorder, undefined);
 });

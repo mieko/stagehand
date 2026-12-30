@@ -17,7 +17,7 @@ func evaluate(_bindings: Dictionary) -> int:
 `;
 
     assert.equal(await script.invoke('evaluate', { source }), 42);
-    assert.ok((await input.describe()).operations.includes('hold_until'));
+    assert.ok((await input.describe()).operations.includes('holdUntil'));
   } finally {
     game.close();
     await fixture.stop();
@@ -60,7 +60,9 @@ test('tree queries page through native matches and runtime metadata identifies t
     const info = await runtime.info();
     assert.equal(info.engine.name, 'Godot');
     assert.equal(typeof info.engine.major, 'number');
-    assert.equal(typeof info.save_directory, 'string');
+    assert.equal(typeof info.saveDirectory, 'string');
+    assert.equal(info.physicsTicksPerSecond, game.session.physicsTicksPerSecond);
+    assert.equal(typeof info.timeScale, 'number');
   } finally {
     game.close();
     await fixture.stop();

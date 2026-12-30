@@ -23,15 +23,15 @@ test('large screenshots on one connection finish before the next capture starts'
     async request(_method, { operation: method, params }) {
       if (method === 'capture') {
         current = params.viewport;
-        return { capture: current, byte_length: 2 };
+        return { capture: current, byteLength: 2 };
       }
 
-      assert.equal(method, 'capture_chunk');
+      assert.equal(method, 'captureChunk');
       assert.equal(params.capture, current);
       const bytes = Buffer.from(current);
       return {
         base64: bytes.subarray(params.offset, params.offset + 1).toString('base64'),
-        next_offset: params.offset + 1,
+        nextOffset: params.offset + 1,
       };
     },
   };
@@ -120,7 +120,7 @@ test('new features do not widen an existing restricted selection in the full add
     const { scene } = await game.scene.current();
     await game.input.tap({ action: 'move_forward' });
     assert.equal(await scene.get('input_ticks'), 1);
-    assert.equal((await game.input.observe()).value.held_inputs.length, 0);
+    assert.equal((await game.input.observe()).value.heldInputs.length, 0);
     await assert.rejects(game.object.invoke('call', { target: button, method: 'hide' }), {
       code: -32601,
     });

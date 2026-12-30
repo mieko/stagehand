@@ -186,7 +186,7 @@ func _input(event: InputEvent) -> void:
 	if reenter_on_release and event.is_action_released("move_forward"):
 		reenter_on_release = false
 		var endpoint := $Stagehand/InputEndpoint
-		var active: Variant = endpoint.observe_input().active_action
+		var active: Variant = endpoint.observe_input().activeAction
 		var cancelled: Variant = endpoint.cancel({ "action": active })
 		var started: Variant = endpoint.sequence({ "ticks": 1 })
 		reentry_result = { "cancel_status": cancelled.status, "start_error": started.code }
@@ -370,7 +370,7 @@ func report_input() -> void:
 			{
 				"held": Input.is_action_pressed("move_forward"),
 				"input_ticks": input_ticks,
-				"active": state.active_action,
+				"active": state.activeAction,
 			}
 		),
 	)

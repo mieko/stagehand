@@ -27,7 +27,7 @@ await recorder.record({
     {object: body, property: 'global_position', label: 'position'},
     {object: body, property: 'velocity', label: 'velocity'},
   ],
-  phase: 'physics', every_n: 2, max_samples: 600, max_seconds: 15,
+  phase: 'physics', everyN: 2, maxSamples: 600, maxSeconds: 15,
 });
 ```
 
@@ -42,7 +42,7 @@ const samples = [];
 do {
   const page = await recorder.read({offset});
   samples.push(...page.samples);
-  offset = page.next_offset;
+  offset = page.nextOffset;
 } while (offset < status.count);
 
 const positions = samples.map(row => row.values[0].args);
@@ -54,8 +54,8 @@ doesn't stop it. Check `status` for the reason it stopped and save what
 you need before calling `await recorder.discard()`. Until then, another
 recording can't start.
 
-Each row contains `index`, `elapsed_usec`, `physics_frame`, `process_frame`,
-`callback_index`, and `values` in track order. `status.started_usec + elapsed_usec`
+Each row contains `index`, `elapsedUsec`, `physicsFrame`, `processFrame`,
+`callbackIndex`, and `values` in track order. `status.startedUsec + elapsedUsec`
 is a monotonic engine timestamp. Native vectors/transforms use the ordinary value
 codec (`GodotValue` in JS). All tracks are read sequentially at the same callback;
 this is not atomic sampling across getters with side effects.
@@ -97,7 +97,7 @@ func evaluate(bindings: Dictionary) -> float:
 `;
 await recorder.record({
   tracks: [{source, bindings: {body}, label: 'speed'}],
-  phase: 'physics', max_samples: 600,
+  phase: 'physics', maxSamples: 600,
 });
 ```
 
@@ -121,9 +121,9 @@ that stops or replaces capture cannot append its interrupted row to either captu
 | `phase: 'physics'` (default) | Late physics callback, priority 2147483647. Follows lower-priority callbacks in the same main-thread group, not a physics-server completion barrier. |
 | `phase: 'process'` | Late process callback at the same priority. Does not guarantee animation/IK completion or ordering across thread groups. |
 | `phase: 'signal', source, signal` | Sample synchronously on an existing zero-argument signal. Use `skeleton_updated` for completed Skeleton3D modifications. |
-| `every_n` | Callbacks 0, N, 2N, etc.; default 1, range 1–10000. Skipped callbacks invoke no readings. |
-| `max_samples` | Default 3600, range 1–10000; 1–32 tracks. |
-| `max_seconds` | Default 60, range 0.001–600; monotonic wall time, monitored while paused. |
+| `everyN` | Callbacks 0, N, 2N, etc.; default 1, range 1–10000. Skipped callbacks invoke no readings. |
+| `maxSamples` | Default 3600, range 1–10000; 1–32 tracks. |
+| `maxSeconds` | Default 60, range 0.001–600; monotonic wall time, monitored while paused. |
 | Data budget | 16 MiB conservatively charged against wire size; at most 64 KiB per row. Preallocated storage overhead is additional. |
 | `read({offset, limit})` | Defaults 0/32; at most 32 rows, keeping pages below the transport message limit. |
 

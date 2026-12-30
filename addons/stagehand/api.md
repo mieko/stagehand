@@ -75,9 +75,9 @@ The label **Play** might belong to a node named `StartButton`. With
 ```js
 const { nodes, more } = await client.scene.query({
   class: 'Button',
-  include: ['text', 'visible_in_tree', 'disabled']
+  include: ['text', 'visibleInTree', 'disabled']
 });
-console.table(nodes, ['path', 'text', 'visible_in_tree', 'disabled']);
+console.table(nodes, ['path', 'text', 'visibleInTree', 'disabled']);
 ```
 
 By default you get up to 100 matches. If `more` is true, repeat the query

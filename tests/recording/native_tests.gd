@@ -90,7 +90,7 @@ func _test_admission() -> void:
 
 	_check(_recorder.status().state == "empty", "Rejected capture must leave no retained state")
 
-	_check(_start(["counter"], { "max_samples": 1.5 }) is Failure, "Fractional limits must fail")
+	_check(_start(["counter"], { "maxSamples": 1.5 }) is Failure, "Fractional limits must fail")
 
 	_check(
 		_start(["counter"], { "signal": "missing" }) is Failure,
@@ -105,7 +105,7 @@ func _test_admission() -> void:
 
 	_recorder.stop()
 
-	_check(_recorder.status().stop_reason == "requested", "Explicit stop needs a visible reason")
+	_check(_recorder.status().stopReason == "requested", "Explicit stop needs a visible reason")
 
 	_check(
 		_recorder.start({ }) is Failure,
@@ -122,7 +122,7 @@ func _test_symbols() -> void:
 			"phase": &"signal",
 			"source": _fixture,
 			"signal": &"measured",
-			"max_samples": 1,
+			"maxSamples": 1,
 		}
 	)
 
@@ -139,7 +139,7 @@ func _test_symbols() -> void:
 	_fixture.measured.emit()
 
 	_check(
-		_recorder.status().stop_reason == "sample_limit",
+		_recorder.status().stopReason == "sample_limit",
 		"Symbol names must select the real sampling signal",
 	)
 
@@ -167,10 +167,7 @@ func _test_snapshots() -> void:
 
 	_check(rows[0].index == 0 and rows[1].index == 1, "Rows need contiguous chronological indices")
 
-	_check(
-		rows[1].elapsed_usec >= rows[0].elapsed_usec,
-		"Elapsed timestamps must not run backwards",
-	)
+	_check(rows[1].elapsedUsec >= rows[0].elapsedUsec, "Elapsed timestamps must not run backwards")
 
 	rows[0].values[1].nested[1].number = 99
 	rows[0].values[2][0] = Vector3(99, 99, 99)
@@ -187,7 +184,7 @@ func _test_snapshots() -> void:
 
 
 func _test_resolution() -> void:
-	_start(["counted", "counter"], { "every_n": 3, "max_samples": 3 })
+	_start(["counted", "counter"], { "everyN": 3, "maxSamples": 3 })
 
 	var reads: int = _fixture.sample_reads
 
@@ -202,13 +199,13 @@ func _test_resolution() -> void:
 	for index: int in rows.size():
 		var callback := index * 3
 		_check(
-			rows[index].callback_index == callback and rows[index].values == [callback, callback],
+			rows[index].callbackIndex == callback and rows[index].values == [callback, callback],
 			"All tracks must share the same selected callback",
 		)
 
 	_check(_fixture.sample_reads - reads == 3, "Skipped callbacks must not invoke getters")
 
-	_check(_start(["counter"], { "every_n": 0 }) is Failure, "Resolution must be positive")
+	_check(_start(["counter"], { "everyN": 0 }) is Failure, "Resolution must be positive")
 
 
 func _test_fixed_snapshots() -> void:
@@ -233,7 +230,7 @@ func _test_fixed_snapshots() -> void:
 
 
 func _test_fixed_storage() -> void:
-	_start(["position", "idle_position", "counter", "physics_tick"], { "max_samples": 2000 })
+	_start(["position", "idle_position", "counter", "physics_tick"], { "maxSamples": 2000 })
 
 	var codec: Codec = _recorder.get("_codec")
 	var probe := CodecProbe.new(codec.bridge)
@@ -308,7 +305,7 @@ func _test_property_schema() -> void:
 	_fixture.measured.emit()
 
 	_check(
-		_recorder.status().stop_reason == "track_error" and _recorder.status().count == 2,
+		_recorder.status().stopReason == "track_error" and _recorder.status().count == 2,
 		"A notified property removal must stop without losing the completed prefix",
 	)
 
@@ -338,7 +335,7 @@ func _test_types() -> void:
 		{ 3: [Color.BLUE], "$godot": "literal" },
 	]
 
-	_start(["payload"], { "max_samples": 1 })
+	_start(["payload"], { "maxSamples": 1 })
 	_fixture.measured.emit()
 
 	var row: Dictionary = _recorder.read({ }).samples[0]
@@ -348,7 +345,7 @@ func _test_types() -> void:
 	)
 
 	_check(
-		_recorder.status().stop_reason == "sample_limit",
+		_recorder.status().stopReason == "sample_limit",
 		"Sample cap must stop rather than overwrite",
 	)
 
@@ -368,7 +365,7 @@ func _test_value_changes_and_budget() -> void:
 	_fixture.measured.emit()
 
 	_check(
-		_recorder.status().stop_reason == "value_error" and _recorder.status().count == 2,
+		_recorder.status().stopReason == "value_error" and _recorder.status().count == 2,
 		"Invalid native components must refuse only the incomplete row",
 	)
 
@@ -404,17 +401,17 @@ func _test_nested_snapshots() -> void:
 	_fixture.measured.emit()
 
 	_check(
-		_recorder.status().stop_reason == "track_error" and _recorder.status().count == 1,
+		_recorder.status().stopReason == "track_error" and _recorder.status().count == 1,
 		"Native dictionary envelopes exceeding the response nesting budget must be refused",
 	)
 
 
 func _test_pages() -> void:
-	_start(["counter"], { "max_samples": 70 })
+	_start(["counter"], { "maxSamples": 70 })
 	_fixture.emit_samples(70)
 
 	var first: Dictionary = _recorder.read({ })
-	var next: Dictionary = _recorder.read({ "offset": first.next_offset })
+	var next: Dictionary = _recorder.read({ "offset": first.nextOffset })
 	_check(
 		first.samples.size() == 32 and next.samples[0].index == 32,
 		"Pages must preserve chronology",
@@ -456,7 +453,7 @@ func _test_failures() -> void:
 	_fixture.measured.emit()
 
 	_check(
-		_recorder.status().count == 1 and _recorder.status().stop_reason == "track_error",
+		_recorder.status().count == 1 and _recorder.status().stopReason == "track_error",
 		"A freed target must stop while preserving earlier rows",
 	)
 
@@ -466,7 +463,7 @@ func _test_failures() -> void:
 	_fixture.measured.emit()
 
 	_check(
-		_recorder.status().stop_reason == "sample_too_large",
+		_recorder.status().stopReason == "sample_too_large",
 		"An unretrievable row must be refused",
 	)
 
@@ -474,18 +471,18 @@ func _test_failures() -> void:
 func _test_byte_bound() -> void:
 	_fixture.payload = "x".repeat(60000)
 
-	_start(["payload"], { "max_samples": 1000 })
+	_start(["payload"], { "maxSamples": 1000 })
 	_fixture.emit_samples(400)
 
 	var status: Dictionary = _recorder.status()
 	_check(
-		status.stop_reason == "byte_limit" and status.bytes <= status.max_bytes,
+		status.stopReason == "byte_limit" and status.bytes <= status.maxBytes,
 		"Total byte cap must preserve the complete prefix without a ring-buffer overwrite",
 	)
 
 
 func _test_physics_and_process() -> void:
-	_start(["physics_tick", "position"], { "phase": "physics", "max_samples": 3 })
+	_start(["physics_tick", "position"], { "phase": "physics", "maxSamples": 3 })
 	await _wait_for_stop()
 	for row: Dictionary in _recorder.read({ }).samples:
 		_check(
@@ -494,18 +491,18 @@ func _test_physics_and_process() -> void:
 		)
 
 		_check(
-			row.physics_frame is int and row.physics_frame >= 0
-			and row.process_frame is int and row.process_frame >= 0,
+			row.physicsFrame is int and row.physicsFrame >= 0
+			and row.processFrame is int and row.processFrame >= 0,
 			"Rows need both engine frame identifiers, including initial frame zero",
 		)
 
 	var rows: Array = _recorder.read({ }).samples
 	_check(
-		rows.size() == 3 and rows[2].physics_frame == rows[0].physics_frame + 2,
+		rows.size() == 3 and rows[2].physicsFrame == rows[0].physicsFrame + 2,
 		"Physics sampling must follow consecutive local steps",
 	)
 
-	_start(["idle_tick", "idle_position"], { "phase": "process", "max_samples": 2 })
+	_start(["idle_tick", "idle_position"], { "phase": "process", "maxSamples": 2 })
 	await _wait_for_stop()
 
 	_check(_recorder.status().count == 2, "Process recording must be locally clocked")
@@ -518,12 +515,12 @@ func _test_physics_and_process() -> void:
 
 
 func _test_physics_resolution() -> void:
-	_start(["physics_tick", "position"], { "phase": "physics", "every_n": 2, "max_samples": 3 })
+	_start(["physics_tick", "position"], { "phase": "physics", "everyN": 2, "maxSamples": 3 })
 	await _wait_for_stop()
 
 	var rows: Array = _recorder.read({ }).samples
 	_check(
-		rows.size() == 3 and rows[2].physics_frame == rows[0].physics_frame + 4,
+		rows.size() == 3 and rows[2].physicsFrame == rows[0].physicsFrame + 4,
 		"Every-N physics sampling must follow actual local step intervals",
 	)
 
@@ -535,11 +532,11 @@ func _test_physics_resolution() -> void:
 
 
 func _test_signal_lifetime() -> void:
-	_start(["counter"], { "max_seconds": 0.001 })
+	_start(["counter"], { "maxSeconds": 0.001 })
 	await _fixture.get_tree().create_timer(0.01, true, false, true).timeout
 
 	_check(
-		_recorder.status().stop_reason == "duration_limit",
+		_recorder.status().stopReason == "duration_limit",
 		"A quiet signal capture must remain bounded",
 	)
 
@@ -551,10 +548,7 @@ func _test_signal_lifetime() -> void:
 	source.free()
 	await _wait_for_stop()
 
-	_check(
-		_recorder.status().stop_reason == "source_freed",
-		"Lost signal sources must stop visibly",
-	)
+	_check(_recorder.status().stopReason == "source_freed", "Lost signal sources must stop visibly")
 
 
 func _test_quiet_freed_target() -> void:
@@ -573,7 +567,7 @@ func _test_quiet_freed_target() -> void:
 	await _wait_for_stop()
 
 	_check(
-		_recorder.status().stop_reason == "track_error",
+		_recorder.status().stopReason == "track_error",
 		"Lost targets must stop even without another signal",
 	)
 

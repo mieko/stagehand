@@ -515,12 +515,12 @@ func _clock() -> Dictionary:
 
 	return {
 		"instance": _instance,
-		"world_generation": _world_generation,
-		"physics_tick": Engine.get_physics_frames(),
-		"process_frame": Engine.get_process_frames(),
-		"render_frame": Engine.get_frames_drawn(),
+		"worldGeneration": _world_generation,
+		"physicsTick": Engine.get_physics_frames(),
+		"processFrame": Engine.get_process_frames(),
+		"renderFrame": Engine.get_frames_drawn(),
 		"phase": "physics" if Engine.is_in_physics_frame() else "process",
-		"monotonic_us": str(Time.get_ticks_usec()),
+		"monotonicUs": str(Time.get_ticks_usec()),
 	}
 
 
@@ -682,7 +682,7 @@ func _dispatch(peer: WebSocket, method: String, params: Dictionary) -> Variant:
 			"instance": _instance,
 			"engine": Engine.get_version_info(),
 			"clock": _clock(),
-			"physics_ticks_per_second": Engine.physics_ticks_per_second,
+			"physicsTicksPerSecond": Engine.physics_ticks_per_second,
 			"services": _list_services(),
 			"features": _selected,
 		}
@@ -791,7 +791,7 @@ func _describe(handle: String) -> Dictionary:
 		"label": entry.label,
 		"contract": entry.contract,
 		"operations": Array(PackedStringArray(entry.operations.keys())),
-		"operation_info": entry.operation_info,
+		"operationInfo": entry.operation_info,
 		"events": Array(entry.events),
 		"conditions": Array(PackedStringArray(entry.conditions.keys())),
 		"version": entry.version,

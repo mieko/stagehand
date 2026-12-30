@@ -5,6 +5,11 @@ start with the [Stagehand guide](../addons/stagehand/api.md).
 
 ## Wire protocol 2
 
+Stagehand uses camelCase for its public operations and fields, including
+`operationInfo`, `maxWallMs` and `appliedTicks`. Symbolic values such as
+`condition_matched` keep their spelling. Godot property, method, signal and
+action names, game service names and dictionary keys pass through verbatim.
+
 1. Take the game's HTTP or HTTPS origin, switch the scheme to `ws` or
    `wss` and connect to `/rpc`. For example, `http://localhost:49152`
    becomes `ws://localhost:49152/rpc`. Omit the URL fragment.
@@ -31,8 +36,8 @@ A connection without a token starts with:
 ```
 
 The result includes `protocol`, `instance`, `engine`, `clock`,
-`physics_ticks_per_second`, `features` and `services`. Each service has an
-`id`, `label`, `contract`, `version`, `operations`, `operation_info`, `events`
+`physicsTicksPerSecond`, `features` and `services`. Each service has an
+`id`, `label`, `contract`, `version`, `operations`, `operationInfo`, `events`
 and `conditions`. Host tools also have `tool: true`. Service versions are
 strings, independent of the wire version. Reusing a label doesn't revive a
 retired ID.
@@ -103,12 +108,12 @@ and [watching from JavaScript](../client/README.md#spectating).
 ## Registered methods
 
 For each game service, `operations` lists the available names. Optional
-`operation_info` entries are keyed by that public name. For example:
+`operationInfo` entries are keyed by that public name. For example:
 
 ```json
 {
   "operations": ["drop", "trade"],
-  "operation_info": {
+  "operationInfo": {
     "drop": {
       "signature": {
         "parameters": [
@@ -169,14 +174,14 @@ Use `service.invoke` on a tool's ID with an advertised operation.
 | `runtime` | `info()` and observation report engine, directories, display, scene and clock state |
 | `scene` | `current()`, `query({root?,name?:glob,class?:nativeClass,internal?:false,offset?:0,limit?:100,include?:string[]})` |
 | `object` | `object.read` gives `inspect({target})` and `get({target,property})`. `object.write` adds `set({target,property,value})`. `object.call` adds `call({target,method,args?})`. |
-| `screen` | `viewports()`, `dimensions({viewport?})`, `capture({viewport?})`, `capture_chunk({capture,offset})` |
-| `conditions` | `wait_until(params)`, `status({action})`, `cancel({action})`. Observe `{names,property,script}`. |
+| `screen` | `viewports()`, `dimensions({viewport?})`, `capture({viewport?})`, `captureChunk({capture,offset})` |
+| `conditions` | `waitUntil(params)`, `status({action})`, `cancel({action})`. Observe `{names,property,script}`. |
 | `script` | `evaluate({source,bindings?:{}})` |
-| `input` | `actions`, `click`, `press`, `release`, `move_mouse`, `move_mouse_to`, `scroll`, `sequence`, `status`, `cancel`. `conditions` adds `hold_until`. |
+| `input` | `actions`, `click`, `press`, `release`, `moveMouse`, `moveMouseTo`, `scroll`, `sequence`, `status`, `cancel`. `conditions` adds `holdUntil`. |
 | `recorder` | `inspect`, `record`, `stop`, `read`, `discard`. See [recording](recording.md). |
 
 Runtime `engine` metadata uses ordinary string keys and includes `name`, `major`,
-`minor` and `patch` alongside Godot's remaining version fields. `save_directory`
+`minor` and `patch` alongside Godot's remaining version fields. `saveDirectory`
 is the current game's user-data directory. Scene queries accept limits up to
 1,000 and fail explicitly beyond 10,000 visited nodes; use a smaller root for a
 large tree. Separate pages are live queries, not a retained tree snapshot.
@@ -186,10 +191,10 @@ large tree. Separate pages are live queries, not a retained tree snapshot.
 `include` adds named properties to those rows. It runs ordinary getters on
 the returned page. Missing properties are omitted. Structural fields keep
 their original meanings. Empty names and `$ref`, `$godot` and `$dictionary`
-are invalid. For CanvasItem and Node3D, `visible_in_tree` gives effective
+are invalid. For CanvasItem and Node3D, `visibleInTree` gives effective
 tree visibility including ancestors. It cannot tell you about occlusion.
 Other nodes omit this field. Read a script property of the same name
-directly with `node.get('visible_in_tree')`.
+directly with `node.get('visibleInTree')`.
 Filter the returned rows on the client.
 
 Reflected access follows actual live references, including ordinary non-exported
@@ -285,7 +290,7 @@ cannot steal/cancel it. Input is the real global singleton: synthetic and physic
 events can conflict on the same controls. This is not per-character arbitration.
 
 `sequence` accepts 1–3600 physics ticks, at most 256 events, and a 1–60000ms wall
-budget (default 10000ms). Each event is `{at_tick,pressed,input}`; offsets are
+budget (default 10000ms). Each event is `{atTick,pressed,input}`; offsets are
 zero-based and inside the sequence. Equal-offset events execute in supplied order.
 The next physics callback applies offset zero; the endpoint's priority is -10000,
 before ordinary default-priority gameplay nodes. Completion occurs at the following
@@ -301,7 +306,7 @@ can still move the pointer. Hidden or disabled buttons, a held left button and
 active scheduled input prevent the click. The result `{position, delivered}`
 confirms event delivery. Observe the game to confirm what happened.
 
-`move_mouse` delivers an immediate motion event. Position defaults to the last
+`moveMouse` delivers an immediate motion event. Position defaults to the last
 synthetic position, initially the viewport's polled cursor. Relative defaults zero;
 the caller controls both fields independently. Coordinates are main-window
 input-event coordinates; relative is copied into both `relative` and
@@ -322,7 +327,7 @@ distance. It preserves independently held buttons, shares Input writer ownership
 and refuses during an active scheduled input operation. It does not move the OS cursor.
 The JS convenience is `input.scroll({vertical: 1, position})`.
 
-`move_mouse_to` takes a finite Vector2 destination and 1–60000ms duration. It uses
+`moveMouseTo` takes a finite Vector2 destination and a `durationMs` of 1–60000. It uses
 linear wall-time interpolation inside Godot, once per process callback, with a final
 exact-destination event. Origin is optional `from`, otherwise the synthetic position
 above. It works for paused UI, shares Input ownership and cancellation, and preserves
@@ -332,8 +337,8 @@ No RPC is needed for intermediate positions.
 
 On macOS, motion/position events reach `_input` and GUI hit testing, while the main
 viewport's `get_mouse_position()` still uses DisplayServer's OS pointer. The addon
-does not warp that pointer. `absolute_cursor_polling:false` and
-`physical_cursor_moved:false` communicate this limitation. Scripts that poll cursor position
+does not warp that pointer. `absoluteCursorPolling:false` and
+`physicalCursorMoved:false` communicate this limitation. Scripts that poll cursor position
 need game-side support for synthetic positions. Secondary-window routing is not implemented.
 
 Scheduled input operations return `{action,status:"accepted",completionTimeoutMs}` and later publish one
@@ -349,13 +354,13 @@ pretend to know an unreceived terminal outcome.
 
 ### Conditions
 
-`conditions.wait_until` waits in Godot without claiming Input. Both waits and
-holds require a positive finite `max_simulation_seconds` and accept
-`max_wall_ms` (1–60000, default 10000). Supply exactly one condition:
+`conditions.waitUntil` waits in Godot without claiming Input. Both waits and
+holds require a positive finite `maxSimulationSeconds` and accept
+`maxWallMs` (1–60000, default 10000). Supply exactly one condition:
 
 - `until: {service: {"$ref":"id"}, name: "ready"}` uses that service's predicate.
   Retiring the service ends the wait. In JS use `until: match.condition('ready')`.
-- `until: {name: "ready_to_play"}` picks a
+- `until: {name: "readyToPlay"}` picks a
   [game-provided predicate](../addons/stagehand/README.md#let-clients-wait-for-a-condition).
   A boolean becomes both the match and value. The host can instead return
   `{matched: bool, value: Variant}`.
@@ -372,16 +377,16 @@ decision use an action ID or revision in a game-specific check. Both operations
 use the pause, timeout and match ordering described below.
 
 A passive wait rejects `hold` and `response`. Subscribe to `completed` before
-calling `wait_until`. Acceptance returns `{action, status: "accepted", completionTimeoutMs}`. The
-completion includes `action`, `kind`, `status`, `reason`, `condition`, `simulation_seconds`
-and `wall_ms`. Check `reason === "condition_matched"` before acting. Each connection
+calling `waitUntil`. Acceptance returns `{action, status: "accepted", completionTimeoutMs}`. The
+completion includes `action`, `kind`, `status`, `reason`, `condition`, `simulationSeconds`
+and `wallMs`. Check `reason === "condition_matched"` before acting. Each connection
 owns one pending wait and can query its active or last result. Disconnect drops
 that connection's wait. The JS client offers `game.startWaitUntil(params)` and
 `game.waitUntil(params)`, when `conditions` is enabled.
 
 ### Conditional input
 
-`input.hold_until` accepts the same [conditions](#conditions) and budgets plus
+`input.holdUntil` accepts the same [conditions](#conditions) and budgets plus
 `hold` (1–256 input descriptors) and optional `response:{ticks,events}`.
 Scripted holds require all three features, `input`, `conditions` and `script`.
 
@@ -411,8 +416,8 @@ The usual accepted/completed, status and cancellation interface applies. Reasons
 or `unsupported_result` (failed), plus existing wall/disconnect/cancel reasons.
 Normal completion is not assertion or gameplay success.
 
-Terminal results add `condition:{matched,value,clock,phase,simulation_seconds}`
-(null if never evaluated), `response_started`, and `response_ticks`. Condition
+Terminal results add `condition:{matched,value,clock,phase,simulationSeconds}`
+(null if never evaluated), `responseStarted`, and `responseTicks`. Condition
 phase is `physics_before`; the ordinary clock keeps its coarse physics/process
 phase. The latest observation is retained through response/cancellation, with
 container values captured at evaluation time. If value encoding fails or the
@@ -420,7 +425,7 @@ completion event exceeds the message limit, completion instead reports
 `unsupported_result`, an `error:{code,message}`, and condition metadata without
 the unrepresentable value.
 
-`response_started` means the response phase was entered, not that it finished.
+`responseStarted` means the response phase was entered, not that it finished.
 Overall completion tick/time and Input state are distinct from the condition's
 sample clock/time.
 
@@ -448,9 +453,9 @@ Dimensions are viewport/texture pixels, not physical monitor dimensions. Headles
 no-render capture returns unavailable. The root window is the default viewport.
 
 Small captures return a PNG in `base64` alongside metadata. A PNG over 5 MiB
-returns the same metadata with `byte_length` in place of `base64`. Call
-`capture_chunk({capture, offset})` starting at offset 0, decode each chunk's
-`base64` separately, and continue at its `next_offset` until `byte_length`.
+returns the same metadata with `byteLength` in place of `base64`. Call
+`captureChunk({capture, offset})` starting at offset 0, decode each chunk's
+`base64` separately, and continue at its `nextOffset` until `byteLength`.
 Stagehand keeps the latest large capture per connection until its final chunk
 is read or the connection closes. A PNG over 32 MiB returns a resource-limit
 error. The JS `screen.capture()` helper returns the complete PNG as a Buffer in

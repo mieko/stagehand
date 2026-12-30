@@ -55,7 +55,7 @@ of the handle, use `inventory.invoke('observe', params)`.
 ## Interacting with controls
 
 For [menu discovery](../addons/stagehand/api.md#find-and-click-a-button),
-use `scene.query`. Ask for `visible_in_tree` rather than `visible` to account
+use `scene.query`. Ask for `visibleInTree` rather than `visible` to account
 for hidden parents. Some games use translation keys for button text.
 
 Once you know the name, `scene.one` gives you a live handle or reports the
@@ -181,7 +181,7 @@ viewpoint such as `await matches.watch(matchId)` works the same way.
 const input = game.input;
 const accepted = await input.startSequence({
   ticks: 120,
-  events: [{ at_tick: 0, pressed: true, input: { action: 'move_forward' } }],
+  events: [{ atTick: 0, pressed: true, input: { action: 'move_forward' } }],
 });
 // ...other client-side work...
 await accepted.cancel();
@@ -206,7 +206,7 @@ game-provided check, use its registered name:
 
 ```js
 const result = await game.waitUntil({
-  until: { name: 'ready_to_play' },
+  until: { name: 'readyToPlay' },
   maxSimulationSeconds: 5,
 });
 if (result.reason === 'condition_matched') console.log(result.condition.value);

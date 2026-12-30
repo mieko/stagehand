@@ -26,13 +26,13 @@ try {
     const before = fixture ? await scene.get('input_ticks') : null;
     const result = await input.sequence({
       ticks: 12,
-      events: [{ at_tick: 0, pressed: true, input: { action: 'move_forward' } }],
+      events: [{ atTick: 0, pressed: true, input: { action: 'move_forward' } }],
     });
     console.log('Input outcome:', result);
-    // => Input outcome: { status: 'completed', reason: 'sequence_exhausted', applied_ticks: 12, … }
+    // => Input outcome: { status: 'completed', reason: 'sequence_exhausted', appliedTicks: 12, … }
     console.log('Fresh input state:', await input.observe());
     // => Fresh input state: {
-    //      id: '…', value: { active_action: null, held_inputs: [], … }, clock: { … }
+    //      id: '…', value: { activeAction: null, heldInputs: [], … }, clock: { … }
     //    }
     if (fixture && (await scene.get('input_ticks')) - before !== 12) {
       throw new Error('Fixture did not receive 12 movement ticks');
@@ -44,10 +44,10 @@ try {
   console.log(
     await input.moveMouseTo({
       position: new GodotValue({ type: 'Vector2', args: [30, 25] }),
-      duration_ms: 250,
+      durationMs: 250,
     }),
   );
-  // => { status: 'completed', reason: 'destination_events_delivered', duration_ms: 250, … }
+  // => { status: 'completed', reason: 'destination_events_delivered', durationMs: 250, … }
 } finally {
   game.close();
 }

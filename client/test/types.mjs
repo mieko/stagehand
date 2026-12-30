@@ -20,7 +20,7 @@ try {
       contract: 'Inventory',
       version: '1',
       operations: ['drop', 'trade', 'then', 'get"it'],
-      operation_info: {
+      operationInfo: {
         drop: {
           signature: {
             parameters: [
@@ -46,7 +46,7 @@ try {
       contract: label === 'RedTeam' ? 'Spectator' : label,
       version: label === 'RedTeam' ? '2' : '1',
       operations: [],
-      operation_info: {},
+      operationInfo: {},
     })),
   ]);
   await writeFile(join(root, 'services', 'bindings.d.mts'), types);

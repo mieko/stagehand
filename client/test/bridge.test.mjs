@@ -32,13 +32,16 @@ test('handshake describes the live instance and discovers registered objects', a
   assert.equal(client.session.protocol, 2);
   assert.match(client.session.instance, /^[a-f0-9]{32}$/);
   assert.equal(typeof client.session.engine.hash, 'string');
-  assert.ok(client.session.clock.physics_tick >= 0);
+  assert.ok(client.session.clock.physicsTick >= 0);
+  assert.ok(client.session.clock.worldGeneration >= 0);
+  assert.equal(typeof client.session.clock.monotonicUs, 'string');
+  assert.ok(client.session.physicsTicksPerSecond > 0);
   assert.deepEqual(
     objects.map((object) => object.label),
     ['A', 'B'],
   );
   assert.notEqual(objects[0].id, objects[1].id);
-  assert.equal(objects[0].operation_info.increment.returns, 'integer count');
+  assert.equal(objects[0].operationInfo.increment.returns, 'integer count');
 
   const features = await (await fixtureScene()).get('runtime_features');
 
@@ -310,8 +313,8 @@ test('viewport dimensions use native vectors; headless capture is explicitly una
   const viewport = viewports.find((entry) => entry.path.endsWith('/TestViewport')).viewport;
   const dimensions = await screen.invoke('dimensions', { viewport });
 
-  assert.equal(dimensions.logical_size.type, 'Vector2');
-  assert.deepEqual(dimensions.logical_size.args, [320, 240]);
+  assert.equal(dimensions.logicalSize.type, 'Vector2');
+  assert.deepEqual(dimensions.logicalSize.args, [320, 240]);
   assert.ok(dimensions.viewport.id);
   if (!graphical) await assert.rejects(screen.invoke('capture'), { code: -32020 });
   else {
@@ -482,7 +485,7 @@ test('local sequence applies exactly the requested hold ticks and reports termin
   const before = await scene.get('input_ticks');
   const action = await input.startSequence({
     ticks: 12,
-    events: [{ at_tick: 0, pressed: true, input: { key: 'W', physical: true } }],
+    events: [{ atTick: 0, pressed: true, input: { key: 'W', physical: true } }],
   });
 
   assert.equal(action.status, 'accepted');
@@ -491,8 +494,8 @@ test('local sequence applies exactly the requested hold ticks and reports termin
 
   assert.equal(result.status, 'completed');
   assert.equal(result.reason, 'sequence_exhausted');
-  assert.equal(result.applied_ticks, 12);
-  assert.equal(result.finished_tick - result.started_tick, 12);
+  assert.equal(result.appliedTicks, 12);
+  assert.equal(result.finishedTick - result.startedTick, 12);
   assert.equal((await scene.get('input_ticks')) - before, 12);
   assert.equal(await scene.get('forward_held'), false);
   assert.equal((await action.getStatus()).status, 'completed');
@@ -505,7 +508,7 @@ test('sequence boundary order, overlapping actions, and standalone hold ownershi
   await assert.rejects(
     input.invoke('sequence', {
       ticks: 2,
-      events: [{ at_tick: 0, pressed: false, input: { action: 'jump' } }],
+      events: [{ atTick: 0, pressed: false, input: { action: 'jump' } }],
     }),
     { code: -32030 },
   );
@@ -514,14 +517,14 @@ test('sequence boundary order, overlapping actions, and standalone hold ownershi
   const result = await input.sequence({
     ticks: 5,
     events: [
-      { at_tick: 0, pressed: true, input: { action: 'move_forward' } },
-      { at_tick: 2, pressed: false, input: { action: 'move_forward' } },
-      { at_tick: 2, pressed: true, input: { action: 'move_forward' } },
-      { at_tick: 3, pressed: false, input: { action: 'move_forward' } },
+      { atTick: 0, pressed: true, input: { action: 'move_forward' } },
+      { atTick: 2, pressed: false, input: { action: 'move_forward' } },
+      { atTick: 2, pressed: true, input: { action: 'move_forward' } },
+      { atTick: 3, pressed: false, input: { action: 'move_forward' } },
     ],
   });
 
-  assert.equal(result.applied_ticks, 5);
+  assert.equal(result.appliedTicks, 5);
   assert.equal((await scene.get('input_ticks')) - before, 3);
   // Completion released only sequence-owned inputs; explicit release still succeeds.
   assert.equal((await input.invoke('release', { action: 'jump' })).held, false);
@@ -532,7 +535,7 @@ test('cancellation releases held input; a second writer cannot interleave', asyn
     scene = await fixtureScene();
   const action = await input.startSequence({
     ticks: 300,
-    events: [{ at_tick: 0, pressed: true, input: { action: 'move_forward' } }],
+    events: [{ atTick: 0, pressed: true, input: { action: 'move_forward' } }],
   });
   const other = await connect(fixture.connectionUrl);
 
@@ -563,7 +566,7 @@ test('disconnect releases standalone holds and cancels a scheduled hold', async 
 
   const action = await input.startSequence({
     ticks: 300,
-    events: [{ at_tick: 0, pressed: true, input: { action: 'move_forward' } }],
+    events: [{ atTick: 0, pressed: true, input: { action: 'move_forward' } }],
   });
   await new Promise((resolve) => setTimeout(resolve, 40));
 
@@ -596,13 +599,13 @@ test('wall budget and cleanup remain responsive while the scene is paused', asyn
   try {
     const result = await input.sequence({
       ticks: 60,
-      max_wall_ms: 80,
-      events: [{ at_tick: 0, pressed: true, input: { action: 'move_forward' } }],
+      maxWallMs: 80,
+      events: [{ atTick: 0, pressed: true, input: { action: 'move_forward' } }],
     });
 
     assert.equal(result.status, 'failed');
     assert.equal(result.reason, 'wall_time_budget');
-    assert.equal(result.applied_ticks, 0);
+    assert.equal(result.appliedTicks, 0);
     assert.equal(await scene.get('forward_held'), false);
   } finally {
     await tree.set('paused', false);
@@ -617,7 +620,7 @@ test('synthetic motion reaches actual input consumers with screen-relative field
   const before = await scene.get('event_count');
 
   assert.equal(
-    (await input.invoke('move_mouse', { relative, position })).physical_cursor_moved,
+    (await input.invoke('moveMouse', { relative, position })).physicalCursorMoved,
     false,
   );
   assert.ok((await scene.get('event_count')) > before);
@@ -651,7 +654,7 @@ test('mouse buttons reach GUI input and release polled button state', async () =
   assert.equal(await scene.get('clicks'), before + 1);
 });
 
-for (const operation of ['move_mouse', 'scroll']) {
+for (const operation of ['moveMouse', 'scroll']) {
   test(`${operation} exposes its cursor before reentrant button release`, async () => {
     const input = client.input;
     const scene = await fixtureScene();
@@ -665,10 +668,10 @@ for (const operation of ['move_mouse', 'scroll']) {
 
       assert.equal(await scene.get('mouse_held'), false);
       assert.deepEqual((await scene.get('button_release_position')).args, position.args);
-      assert.deepEqual((await input.observe()).value.synthetic_position.args, position.args);
+      assert.deepEqual((await input.observe()).value.syntheticPosition.args, position.args);
     } finally {
       await scene.set('release_button_on_pointer', false);
-      if ((await input.observe()).value.held_inputs.includes('button:left')) {
+      if ((await input.observe()).value.heldInputs.includes('button:left')) {
         await input.invoke('release', {button: 'left'});
       }
     }
@@ -697,8 +700,8 @@ test('scroll pulses reach a native ScrollContainer, preserve holds and obey Inpu
 
     assert.equal(result.delivered, true);
     assert.ok((await scroll.get('scroll_vertical')) > 0);
-    assert.deepEqual((await input.observe()).value.held_inputs, ['key:87:true']);
-    assert.equal((await input.observe()).value.mouse_button_mask, 0);
+    assert.deepEqual((await input.observe()).value.heldInputs, ['key:87:true']);
+    assert.equal((await input.observe()).value.mouseButtonMask, 0);
 
     const events = await scene.get('wheel_events');
 
@@ -724,7 +727,7 @@ test('scroll pulses reach a native ScrollContainer, preserve holds and obey Inpu
     await input.invoke('release', { key: 'W', physical: true });
   }
 
-  const action = await input.startMouseMove({ position, duration_ms: 1000 });
+  const action = await input.startMouseMove({ position, durationMs: 1000 });
   await assert.rejects(input.invoke('scroll', { horizontal: 1, position }), { code: -32030 });
   await action.cancel();
   await action.finished;
@@ -740,20 +743,20 @@ test('one mouse-move request interpolates locally over wall time and completes a
   await input.invoke('press', { button: 'left', position: from });
 
   const started = performance.now();
-  const action = await input.startMouseMove({ from, position, duration_ms: 160 });
+  const action = await input.startMouseMove({ from, position, durationMs: 160 });
 
   assert.equal(action.status, 'accepted');
 
   const result = await action.finished;
 
   assert.equal(result.reason, 'destination_events_delivered');
-  assert.equal(result.physical_cursor_moved, false);
-  assert.ok(result.wall_ms >= 160 && result.wall_ms < 1160);
+  assert.equal(result.physicalCursorMoved, false);
+  assert.ok(result.wallMs >= 160 && result.wallMs < 1160);
   assert.ok(performance.now() - started >= 160);
   assert.ok(result.samples > 1);
   assert.deepEqual(result.position.args, position.args);
-  assert.deepEqual(result.input.held_inputs, ['button:left']);
-  assert.equal(result.input.mouse_button_mask, 1);
+  assert.deepEqual(result.input.heldInputs, ['button:left']);
+  assert.equal(result.input.mouseButtonMask, 1);
 
   const samples = await scene.get('motion_samples');
 
@@ -777,7 +780,7 @@ test('mouse movement shares ownership and cancellation; paused UI movement still
     scene = await fixtureScene();
   const tree = await scene.call('get_tree');
   const position = new GodotValue({ type: 'Vector2', args: [30, 25] });
-  const action = await input.startMouseMove({ position, duration_ms: 1000 });
+  const action = await input.startMouseMove({ position, durationMs: 1000 });
   await assert.rejects(input.invoke('sequence', { ticks: 1 }), { code: -32030 });
 
   assert.equal((await action.cancel()).status, 'cancelled');
@@ -791,14 +794,14 @@ test('mouse movement shares ownership and cancellation; paused UI movement still
   await tree.set('paused', true);
 
   try {
-    const result = await input.moveMouseTo({ position, duration_ms: 60 });
+    const result = await input.moveMouseTo({ position, durationMs: 60 });
 
     assert.equal(result.status, 'completed');
     assert.deepEqual(result.position.args, position.args);
   } finally {
     await tree.set('paused', false);
   }
-  await assert.rejects(input.invoke('move_mouse_to', { position, duration_ms: -1 }), {
+  await assert.rejects(input.invoke('moveMouseTo', { position, durationMs: -1 }), {
     code: -32602,
   });
 });
@@ -911,7 +914,7 @@ test(
       const input = connection.input;
       const action = await input.startSequence({
         ticks: 300,
-        events: [{ at_tick: 0, pressed: true, input: { action: 'move_forward' } }],
+        events: [{ atTick: 0, pressed: true, input: { action: 'move_forward' } }],
       });
       await (await connection.scene.one({name: 'InputEndpoint'})).call('queue_free');
       await assert.rejects(action.finished, /endpoint was removed/);

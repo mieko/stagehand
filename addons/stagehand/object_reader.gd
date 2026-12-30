@@ -45,16 +45,16 @@ func get_property(params: Dictionary) -> Variant:
 
 ## Query rows keep their structural fields. Missing properties stay absent.
 func include_properties(node: Node, row: Dictionary, fields: Dictionary) -> void:
-	if "visible_in_tree" in fields:
+	if "visibleInTree" in fields:
 		if node is CanvasItem or node is Node3D:
-			row["visible_in_tree"] = node.is_visible_in_tree()
+			row["visibleInTree"] = node.is_visible_in_tree()
 
 		if fields.size() == 1:
 			return
 
 	for entry: Dictionary in node.get_property_list():
 		var key := str(entry.name)
-		if key in fields and key != "visible_in_tree" and not row.has(key):
+		if key in fields and key != "visibleInTree" and not row.has(key):
 			row[key] = node.get(key)
 
 
