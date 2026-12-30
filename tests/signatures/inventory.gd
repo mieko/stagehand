@@ -38,6 +38,7 @@ func _ready() -> void:
 		"named": Stagehand.handler(deliver),
 		"labels": Stagehand.handler(labels),
 		"raw": Stagehand.handler(deliver),
+		"writerActive": writer_active,
 		"helper": helper.ping,
 		"removeHelper": remove_helper,
 		"large": large,
@@ -113,6 +114,10 @@ func mutate() -> Variant:
 
 func remove_helper() -> void:
 	helper.free()
+
+
+func writer_active() -> bool:
+	return bridge.is_peer_active(writer)
 
 
 func deliver(params: Dictionary, caller: Object) -> Dictionary:

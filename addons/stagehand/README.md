@@ -121,9 +121,10 @@ A handler takes `(params, caller)`. Stagehand supplies the caller; the
 game decides what that caller may do. An optional [signature](../../docs/protocol.md#registered-methods)
 validates and converts the fields before the call. Omitted keys stay absent.
 
-Callbacks run synchronously. For work that takes more than a frame,
-capture the caller before queuing it, check permission again when applying
-it, and release its controls on `bridge.connection_closed`.
+Capture the caller before deferring work. When applying it, check both
+`bridge.is_peer_active(caller)` and the game's current permissions.
+A connection can start closing before `bridge.connection_closed` fires.
+Use that signal to release any controls the caller owns.
 See [finishing an action](../../docs/protocol.md#asynchronous-operations).
 
 ### Names and lifetimes

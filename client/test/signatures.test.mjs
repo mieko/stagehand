@@ -62,6 +62,7 @@ test('registered handlers keep the actual caller and the original dictionary con
   const { inventory, fixture } = await open(t);
   const other = await connect(fixture.connectionUrl);
   t.after(() => other.close());
+  assert.equal(await inventory.writerActive(), false);
   assert.deepEqual(await inventory.signed(false), {
     args: { flag: false },
     same: false,
@@ -76,6 +77,12 @@ test('registered handlers keep the actual caller and the original dictionary con
     same: false,
     real: true,
   });
+  assert.equal(await inventory.writerActive(), true);
+  other.close();
+  const deadline = Date.now() + 2000;
+  while (await inventory.writerActive()) {
+    assert.ok(Date.now() < deadline, 'Disconnected caller still active');
+  }
   assert.equal(await inventory.helper(), true);
   await inventory.removeHelper();
   await assert.rejects(inventory.helper(), { code: -32004 });

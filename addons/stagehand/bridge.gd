@@ -276,13 +276,12 @@ func fail(code: int, message: String) -> Failure:
 
 
 func request_peer() -> WebSocket:
-	if (
-		_request_peer == null or not _peers.has(_request_peer)
-		or not _peers[_request_peer].authenticated or _request_peer.state != WebSocket.State.OPEN
-	):
-		return null
+	return _request_peer if is_peer_active(_request_peer) else null
 
-	return _request_peer
+
+## A captured caller can start closing before connection_closed is emitted.
+func is_peer_active(peer: Object) -> bool:
+	return (_peers.has(peer) and _peers[peer].authenticated and peer.state == WebSocket.State.OPEN)
 
 
 func encode_reference(target: Object, peer: Object) -> Variant:
